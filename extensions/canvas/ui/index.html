@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="pi-canvas-host-token" content="__HOST_TOKEN__">
+<meta name="pi-canvas-host-port" content="__HOST_PORT__">
+<title>Workhub</title>
+<link rel="manifest" href="manifest.webmanifest?t=__TOKEN__">
+<meta name="theme-color" content="#110a24">
+<link rel="stylesheet" href="app.css?t=__TOKEN__">
+<script src="app.js?t=__TOKEN__" defer></script>
+</head>
+<body>
+<canvas id="bg-canvas" aria-hidden="true"></canvas>
+<div class="token-expired" id="token-expired" hidden role="alert">
+  <p>Token expired: run /canvas or click Workhub in the terminal</p>
+</div>
+<header class="topbar" id="topbar">
+  <div class="brand">
+    <span class="logo" aria-hidden="true"></span>
+    <h1>Workhub</h1>
+    <span class="badge" id="conn" data-state="reconnecting" role="status" title="Connection to the Workhub server">
+      <span class="dot"></span><span class="badge-text" id="conn-text">connecting</span>
+    </span>
+  </div>
+  <a class="pill" id="needs-pill" href="#needs" title="Open decisions and to-dos that need you">
+    <span class="pill-label">Needs you</span><span class="pill-count" id="needs-count">0</span>
+  </a>
+  <div class="tools">
+    <div class="usage-meters" id="usage-meters" hidden></div>
+    <label class="search" for="filter">
+      <span class="search-key" aria-hidden="true">/</span>
+      <input id="filter" type="search" placeholder="Filter by ticket or text" autocomplete="off" spellcheck="false" aria-label="Filter by ticket or text">
+    </label>
+    <button type="button" class="icon-btn" id="chat-toggle-btn" aria-pressed="false" aria-controls="chat-slot" title="Chat">Chat</button>
+    <div class="settings-wrap">
+      <button type="button" class="icon-btn" id="settings-btn" aria-haspopup="true" aria-expanded="false" title="Settings: model and thinking level">&#9881;</button>
+      <div class="settings-pop" id="settings-pop" hidden>
+        <div class="settings-title">Session</div>
+        <label class="settings-field"><span>Model</span><select id="set-model"></select></label>
+        <label class="settings-field"><span>Thinking</span><select id="set-thinking"></select></label>
+        <label class="settings-row"><span>Animated backdrop</span><input type="checkbox" id="set-bg-anim"></label>
+        <div class="settings-default"><span id="set-default-text"></span><button type="button" class="ghost-btn" id="set-default-btn">Make default</button></div>
+        <p class="settings-note" id="settings-note" hidden></p>
+      </div>
+    </div>
+    <button type="button" class="icon-btn" id="help-btn" aria-haspopup="dialog" aria-controls="help" title="Keyboard shortcuts (?)">?</button>
+  </div>
+  <div class="header-chips">
+  <div class="state-filters" id="state-filters" role="group" aria-label="Filter by state"></div>
+  <span class="badge agents-badge" id="agents-badge" data-state="idle" role="status" title="Subagent runs currently on record">
+    <span class="dot"></span><span class="badge-text" id="agents-badge-text">0 agents</span>
+  </span>
+  </div>
+  <div class="scan-track" aria-hidden="true"><span class="scan" aria-hidden="true"></span></div>
+</header>
+
+<div class="layout" id="layout">
+  <main class="main" id="main">
+    <section class="panel" id="needs" aria-labelledby="needs-h">
+      <div class="panel-head">
+        <h2 id="needs-h">Needs you</h2>
+        <span class="count" id="needs-sec-count">0</span>
+        <button type="button" class="ghost-btn pop-btn" data-pane="needs" title="Open this panel in its own window">Pop out</button>
+      </div>
+      <p class="popout-banner" id="needs-popout-banner" hidden>Popped out. <button type="button" class="ghost-btn bring-back" data-pane="needs">Bring back</button></p>
+      <div class="panel-body" id="needs-body">
+        <div class="list" id="needs-list"></div>
+        <p class="empty" id="needs-empty">Nothing is waiting for you.</p>
+      </div>
+    </section>
+
+    <section class="panel" id="todos" aria-labelledby="todos-h">
+      <div class="panel-head">
+        <h2 id="todos-h">To-do</h2>
+        <span class="count" id="todos-count">0</span>
+        <button type="button" class="ghost-btn" id="done-toggle" aria-expanded="true">Done (0)</button>
+        <button type="button" class="ghost-btn pop-btn" data-pane="todos" title="Open this panel in its own window">Pop out</button>
+      </div>
+      <p class="popout-banner" id="todos-popout-banner" hidden>Popped out. <button type="button" class="ghost-btn bring-back" data-pane="todos">Bring back</button></p>
+      <div class="panel-body" id="todos-body">
+        <div class="list" id="todo-open"></div>
+        <div class="list dim-list" id="todo-done"></div>
+        <p class="empty" id="todos-empty">No to-dos.</p>
+      </div>
+    </section>
+
+    <section class="panel" id="workstreams" data-size="tall" aria-labelledby="ws-h">
+      <div class="panel-head">
+        <h2 id="ws-h">Workstreams</h2>
+        <span class="count" id="ws-count">0</span>
+        <button type="button" class="ghost-btn" id="group-toggle" aria-pressed="true" title="Toggle between grouped by state and a flat list sorted by last update">Group by state</button>
+        <button type="button" class="ghost-btn pop-btn" data-pane="workstreams" title="Open this panel in its own window">Pop out</button>
+      </div>
+      <p class="popout-banner" id="workstreams-popout-banner" hidden>Popped out. <button type="button" class="ghost-btn bring-back" data-pane="workstreams">Bring back</button></p>
+      <div class="panel-body" id="workstreams-body">
+        <section class="group unlinked-group" id="ws-unlinked" hidden>
+          <h3 class="group-head"><span>Running now (unlinked)</span><span class="count" id="ws-unlinked-count">0</span></h3>
+          <div class="list" id="ws-unlinked-list"></div>
+        </section>
+        <div id="ws-groups"></div>
+        <div class="list" id="ws-flat"></div>
+        <p class="empty" id="ws-empty">No workstreams match.</p>
+      </div>
+    </section>
+
+    <section class="panel" id="activity" aria-labelledby="act-h">
+      <div class="panel-head">
+        <h2 id="act-h">Activity</h2>
+        <span class="count" id="act-count">0</span>
+        <button type="button" class="ghost-btn" id="clear-filter" hidden>Clear filter</button>
+        <button type="button" class="ghost-btn pop-btn" data-pane="activity" title="Open this panel in its own window">Pop out</button>
+      </div>
+      <p class="popout-banner" id="activity-popout-banner" hidden>Popped out. <button type="button" class="ghost-btn bring-back" data-pane="activity">Bring back</button></p>
+      <div class="panel-body" id="activity-body">
+        <div class="feed" id="feed"></div>
+        <p class="empty" id="feed-empty">No activity.</p>
+      </div>
+    </section>
+
+    <section class="panel" id="lab" aria-labelledby="lab-h">
+      <div class="panel-head">
+        <h2 id="lab-h">Lab</h2>
+        <button type="button" class="ghost-btn pop-btn" data-pane="lab" title="Open this panel in its own window">Pop out</button>
+      </div>
+      <p class="popout-banner" id="lab-popout-banner" hidden>Popped out. <button type="button" class="ghost-btn bring-back" data-pane="lab">Bring back</button></p>
+      <div class="panel-body" id="lab-body">
+        <dl class="lab-grid">
+          <dt>Owner</dt><dd id="lab-owner">-</dd>
+          <dt>Baseline</dt><dd id="lab-baseline">-</dd>
+          <dt>Notes</dt><dd id="lab-notes" class="lab-notes">-</dd>
+          <dt>Updated</dt><dd id="lab-updated">-</dd>
+        </dl>
+      </div>
+    </section>
+
+    <section class="panel" id="sketch" data-size="tall" aria-labelledby="sketch-h">
+      <div class="panel-head">
+        <h2 id="sketch-h">Sketch</h2>
+        <button type="button" class="ghost-btn" id="sketch-copy-btn" hidden>Copy as markdown</button>
+        <button type="button" class="ghost-btn pop-btn" data-pane="sketch" title="Open this panel in its own window">Pop out</button>
+      </div>
+      <p class="popout-banner" id="sketch-popout-banner" hidden>Popped out. <button type="button" class="ghost-btn bring-back" data-pane="sketch">Bring back</button></p>
+      <div class="panel-body" id="sketch-body">
+        <div class="sketch-tabs" id="sketch-tabs"></div>
+        <div class="md sketch-content" id="sketch-content"></div>
+        <p class="empty" id="sketch-empty">No sketches yet. Ask the chief of staff to draw something with canvas_sketch.</p>
+      </div>
+    </section>
+    <section class="panel" id="agent-watch" aria-label="Agent transcript" hidden>
+      <div class="panel-body" id="agent-watch-body">
+        <div id="agent-watch-container" class="chat-agents-container"></div>
+      </div>
+    </section>
+  </main>
+
+  <aside id="chat-slot" aria-label="Chat" hidden>
+    <div class="chat-drawer-head">
+      <span class="chat-drawer-title">Chat</span>
+      <div class="chat-drawer-actions">
+        <button type="button" class="icon-sm" id="chat-pin-btn" aria-pressed="false" title="Pin as a docked panel">Pin</button>
+        <button type="button" class="icon-sm" id="chat-popout-head-btn" title="Open chat in its own window">Pop out</button>
+        <button type="button" class="icon-sm" id="chat-close-btn" title="Close chat">Close</button>
+      </div>
+    </div>
+    <div id="chat-mount" class="chat-mount"></div>
+    <div id="chat-unavailable" class="chat-unavailable" hidden>
+      <p>Chat host not running.</p>
+      <code>cd pi-canvas-host &amp;&amp; node src/host.ts</code>
+    </div>
+  </aside>
+</div>
+
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+<div class="help" id="help" role="dialog" aria-label="Keyboard shortcuts" hidden>
+  <div class="help-card">
+    <h3>Shortcuts</h3>
+    <dl>
+      <dt><kbd>/</kbd></dt><dd>Focus the filter</dd>
+      <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Next / previous card or to-do</dd>
+      <dt><kbd>Enter</kbd> <kbd>Space</kbd></dt><dd>Expand a card, or tick a to-do</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Clear the filter and leave the box</dd>
+      <dt><kbd>?</kbd></dt><dd>Show or hide this help</dd>
+    </dl>
+  </div>
+</div>
+</body>
+</html>

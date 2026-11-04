@@ -1,0 +1,1007 @@
+/* Canvas UI. No external loads. CSP: style-src 'self'. */
+:root {
+  color-scheme: dark;
+  --bg0: #07040f;
+  --bg1: #110a24;
+  --glass: rgba(26, 16, 52, 0.62);
+  --glass-solid: #160e2e;
+  --glass-2: rgba(48, 30, 92, 0.5);
+  --line: rgba(190, 140, 255, 0.16);
+  --line-strong: rgba(214, 150, 255, 0.36);
+  --text: #f1eaff;
+  --muted: #a99cc9;
+  --faint: #74689a;
+  --accent: #ff5fd2;
+  --accent-2: #9d6bff;
+  --accent-3: #57b8ff;
+  --accent-glow: rgba(255, 95, 210, 0.38);
+  --neon: linear-gradient(90deg, #ff5fd2, #9d6bff 50%, #57b8ff);
+  --ok: #52f2a4;
+  --warn: #ffbd5c;
+  --bad: #ff4f7b;
+  --radius: 14px;
+  --radius-sm: 9px;
+  --gap: 16px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Cascadia Code", ui-monospace, "SF Mono", Consolas, "Liberation Mono", monospace;
+  --ease: cubic-bezier(0.22, 0.8, 0.28, 1);
+  --c-running: #57b8ff;
+  --c-waiting-review: #b48cff;
+  --c-waiting-user: #ffbd5c;
+  --c-blocked: #ff4f7b;
+  --c-landed: #52f2a4;
+  --c-done: #7f78a6;
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 150px; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  font: 14px/1.5 var(--font);
+  color: var(--text);
+  background:
+    radial-gradient(900px 500px at 12% -10%, rgba(255, 95, 210, 0.16), transparent 60%),
+    radial-gradient(800px 500px at 95% 0%, rgba(87, 184, 255, 0.12), transparent 55%),
+    radial-gradient(1100px 700px at 50% 115%, rgba(157, 107, 255, 0.16), transparent 60%),
+    linear-gradient(180deg, var(--bg1), var(--bg0));
+  background-attachment: fixed;
+  -webkit-font-smoothing: antialiased;
+}
+/* Faint grid plus a slow drifting aurora behind everything. */
+body::before, body::after { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; }
+body::before {
+  background:
+    linear-gradient(rgba(190, 140, 255, 0.045) 1px, transparent 1px) 0 0 / 44px 44px,
+    linear-gradient(90deg, rgba(190, 140, 255, 0.045) 1px, transparent 1px) 0 0 / 44px 44px;
+  -webkit-mask-image: radial-gradient(ellipse at 50% 30%, #000 20%, transparent 75%);
+  mask-image: radial-gradient(ellipse at 50% 30%, #000 20%, transparent 75%);
+}
+body::after {
+  inset: -20%;
+  background:
+    radial-gradient(40% 30% at 30% 40%, rgba(255, 95, 210, 0.07), transparent 70%),
+    radial-gradient(35% 30% at 70% 60%, rgba(87, 184, 255, 0.06), transparent 70%);
+  animation: aurora 28s ease-in-out infinite alternate;
+  will-change: transform;
+}
+@keyframes aurora { to { transform: translate3d(6%, -4%, 0) rotate(8deg); } }
+::selection { background: rgba(255, 95, 210, 0.35); color: #fff; }
+[hidden] { display: none !important; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+a.local-path { text-decoration: underline dotted; text-underline-offset: 2px; }
+a.local-path:hover { text-decoration-style: solid; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- header ---------- */
+.topbar {
+  position: sticky; top: 0; z-index: 20;
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  grid-template-areas: "brand pill tools" "filters filters filters";
+  gap: 10px 14px;
+  align-items: center;
+  padding: 12px clamp(12px, 3vw, 28px);
+  background: rgba(12, 7, 26, 0.82);
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+}
+.topbar::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; opacity: 0.8;
+  background: linear-gradient(90deg, transparent, #ff5fd2, #9d6bff, #57b8ff, transparent) 0 0 / 200% 100%;
+  animation: neon-flow 9s linear infinite;
+}
+@keyframes neon-flow { to { background-position: -200% 0; } }
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .topbar { background: rgba(12, 7, 26, 0.55); -webkit-backdrop-filter: blur(16px) saturate(1.4); backdrop-filter: blur(16px) saturate(1.4); }
+}
+.brand { grid-area: brand; display: flex; align-items: center; gap: 12px; min-width: 0; }
+.brand h1 {
+  margin: 0; font: 700 20px var(--mono); letter-spacing: 0.14em; text-transform: uppercase;
+  background: linear-gradient(90deg, #ff5fd2, #9d6bff, #57b8ff, #ff5fd2) 0 0 / 300% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 0 10px rgba(255, 95, 210, 0.35));
+  animation: brand-flow 12s linear infinite;
+}
+@keyframes brand-flow { to { background-position: -300% 0; } }
+.logo {
+  width: 22px; height: 22px; border-radius: 7px;
+  background: conic-gradient(from 0deg, var(--accent), var(--accent-2), var(--accent-3), var(--accent));
+  box-shadow: 0 0 16px var(--accent-glow), 0 0 30px rgba(87, 184, 255, 0.2);
+  animation: logo-spin 6s linear infinite;
+}
+@keyframes logo-spin { to { transform: rotate(360deg); } }
+/* Scanline: a thin highlight sweeping the topbar every ~12s. Its own compositor layer, sitting
+   above the header (not behind any backdrop-filter panel), so it never forces a re-blur. */
+.scan {
+  position: absolute; top: 0; bottom: 0; left: 0; width: 160px; z-index: 2; pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06) 45%, rgba(255, 255, 255, 0.13) 50%, rgba(255, 255, 255, 0.06) 55%, transparent);
+  transform: translateX(-220px);
+  will-change: transform;
+  animation: scan-sweep 12s linear infinite;
+}
+/* The track clips the bar: parked past the right edge it overflowed the page and added a
+   horizontal scrollbar. A clipping box of its own, not overflow on .topbar (that would clip
+   the header popovers). */
+.scan-track { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 2; }
+@keyframes scan-sweep {
+  0% { transform: translateX(-220px); }
+  12% { transform: translateX(calc(100vw + 220px)); }
+  100% { transform: translateX(calc(100vw + 220px)); }
+}
+
+.badge {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 3px 10px; border-radius: 999px; font-size: 12px;
+  border: 1px solid var(--line); background: var(--glass-2); color: var(--muted);
+  transition: color 0.3s, border-color 0.3s, background 0.3s;
+}
+.badge .dot { position: relative; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+.badge[data-state="live"] { color: var(--ok); border-color: rgba(74, 222, 128, 0.4); }
+.badge[data-state="live"] .dot { color: var(--ok); background: var(--ok); box-shadow: 0 0 8px var(--ok); animation: dot-pulse 2.4s ease-in-out infinite; }
+.badge[data-state="reconnecting"] { color: var(--warn); border-color: rgba(255, 180, 84, 0.4); }
+.badge[data-state="reconnecting"] .dot { animation: dot-pulse 0.9s ease-in-out infinite; }
+.badge[data-state="demo"] { color: var(--accent-2); border-color: rgba(157, 107, 255, 0.45); }
+.badge[data-state="demo"] .dot { background: var(--accent-2); box-shadow: 0 0 8px var(--accent-2); }
+@keyframes dot-pulse { 50% { opacity: 0.35; transform: scale(0.8); } }
+
+.pill {
+  grid-area: pill;
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 5px 6px 5px 14px; border-radius: 999px;
+  border: 1px solid var(--line-strong); background: var(--glass-2); color: var(--text);
+  transition: border-color 0.3s, box-shadow 0.3s;
+}
+.pill:hover { text-decoration: none; }
+.pill-label { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.pill-count {
+  min-width: 26px; padding: 1px 8px; text-align: center; border-radius: 999px; font-weight: 700;
+  background: var(--glass-solid); color: var(--muted);
+  transition: background 0.3s, color 0.3s, transform 0.3s var(--ease);
+}
+.pill.has-items { border-color: rgba(255, 180, 84, 0.55); box-shadow: 0 0 18px rgba(255, 180, 84, 0.2); }
+.pill.has-items .pill-count { background: var(--warn); color: #1b1200; }
+.pill.bump .pill-count { animation: bump 0.5s var(--ease); }
+@keyframes bump { 40% { transform: scale(1.35); } }
+
+/* Agents chip sits on the state-filter row, sized like a chip. */
+.header-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.header-chips .agents-badge { flex: 0 0 auto; width: auto; padding: 3px 10px; font-size: 12px; border-radius: 999px; border: 1px solid; }
+.agents-badge { color: var(--accent-3); border-color: rgba(87, 184, 255, 0.4); }
+.agents-badge .dot { position: relative; background: var(--accent-3); box-shadow: 0 0 8px var(--accent-3); animation: none; }
+.agents-badge[data-state="live"] .dot { animation: dot-pulse 1.8s ease-in-out infinite; }
+
+.tools { grid-area: tools; display: flex; align-items: center; gap: 8px; }
+
+/* Usage meters: 5h/week subscription limits, read from the usage-limits registry. */
+.usage-meters { display: flex; align-items: center; gap: 10px; }
+.usage-meter { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.usage-meter-label { text-transform: uppercase; letter-spacing: 0.06em; }
+.usage-meter meter {
+  width: 120px; height: 10px; vertical-align: middle;
+  background: var(--glass-solid); border-radius: 999px; border: 1px solid var(--line);
+}
+.usage-meter meter::-webkit-meter-bar { background: var(--glass-solid); border: 0; border-radius: 999px; }
+.usage-meter meter::-webkit-meter-optimum-value { background: var(--accent-3); border-radius: 999px; }
+.usage-meter meter::-moz-meter-bar { background: var(--accent-3); border-radius: 999px; }
+.usage-meter[data-level="warn"] meter::-webkit-meter-optimum-value { background: var(--warn); }
+.usage-meter[data-level="warn"] meter::-moz-meter-bar { background: var(--warn); }
+.usage-meter[data-level="warn"] .usage-meter-pct { color: var(--warn); }
+.usage-meter[data-level="block"] meter::-webkit-meter-optimum-value { background: var(--bad); }
+.usage-meter[data-level="block"] meter::-moz-meter-bar { background: var(--bad); }
+.usage-meter[data-level="block"] .usage-meter-pct { color: var(--bad); }
+.usage-meter-pct { font-weight: 700; min-width: 2.4em; }
+.search {
+  display: flex; align-items: center; gap: 8px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm); background: rgba(9, 5, 20, 0.6);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(255, 95, 210, 0.15); }
+.search-key {
+  font: 11px var(--mono); color: var(--faint); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px;
+}
+.search input {
+  width: min(280px, 38vw); padding: 8px 0; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit;
+}
+.search input::placeholder { color: var(--faint); }
+.icon-btn {
+  width: 34px; height: 34px; border-radius: var(--radius-sm); border: 1px solid var(--line);
+  background: var(--glass-2); color: var(--muted); font-weight: 700;
+  transition: color 0.2s, border-color 0.2s, background 0.2s;
+}
+.icon-btn:hover { color: var(--accent); border-color: var(--accent); }
+
+.state-filters { grid-area: filters; display: flex; flex-wrap: wrap; gap: 6px; }
+.fchip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 11px; border-radius: 999px; font-size: 12px; letter-spacing: 0.02em;
+  border: 1px solid var(--line); background: transparent; color: var(--muted);
+  transition: all 0.2s var(--ease);
+}
+.fchip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c); box-shadow: 0 0 6px var(--c); }
+.fchip:hover { color: var(--text); border-color: var(--c); }
+.fchip[aria-pressed="true"] { color: var(--text); border-color: var(--c); background: color-mix(in srgb, var(--c) 20%, transparent); box-shadow: 0 0 12px color-mix(in srgb, var(--c) 35%, transparent); }
+.fchip .n { color: var(--faint); font-variant-numeric: tabular-nums; }
+
+/* state colour hook */
+[data-state="running"] { --c: var(--c-running); }
+[data-state="waiting-review"] { --c: var(--c-waiting-review); }
+[data-state="waiting-user"] { --c: var(--c-waiting-user); }
+[data-state="blocked"] { --c: var(--c-blocked); }
+[data-state="landed"] { --c: var(--c-landed); }
+[data-state="done"] { --c: var(--c-done); }
+
+/* ---------- layout ---------- */
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--chat-col, 0);
+  column-gap: 0;
+  padding: var(--gap) clamp(16px, 2vw, 40px) 48px;
+  margin: 0 auto;
+  /* Lets .main's wide-screen column rules below respond to the space actually left for it
+     (e.g. once the chat drawer docks and claims a column) rather than just the viewport. */
+  container-type: inline-size;
+}
+/* Docked (pinned): the chat panel takes a column and the rest of the page reflows around it. */
+.layout.chat-docked { --chat-col: minmax(300px, 380px); column-gap: var(--gap); }
+@media (min-width: 1600px) {
+  .layout.chat-docked { --chat-col: minmax(360px, 480px); }
+}
+#chat-slot { display: none; grid-column: 2; min-width: 0; }
+/* Same height as the wide-screen .main grid (100vh minus the header + gap), so a docked chat
+   never makes the page taller than the panels and nothing scrolls. */
+.layout.chat-docked #chat-slot {
+  display: flex; flex-direction: column; height: calc(100vh - 168px); max-height: calc(100vh - 168px); position: sticky; top: 118px;
+  border-radius: var(--radius); overflow: hidden; background: var(--glass-solid);
+  border: 1px solid rgba(255, 95, 210, 0.3);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4), 0 0 36px rgba(255, 95, 210, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  animation: chat-dock-in 0.45s var(--ease) backwards;
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .layout.chat-docked #chat-slot { background: var(--glass); -webkit-backdrop-filter: blur(16px) saturate(1.3); backdrop-filter: blur(16px) saturate(1.3); }
+}
+@keyframes chat-dock-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
+/* Overlay (not pinned): slides in from the right over the canvas content, nothing reflows. */
+.layout.chat-overlay #chat-slot {
+  display: flex; flex-direction: column;
+  position: fixed; top: 0; right: 0; bottom: 0; width: min(400px, 92vw); z-index: 45;
+  background: var(--glass-solid); border-left: 1px solid var(--line-strong);
+  box-shadow: -12px 0 40px rgba(0, 0, 0, 0.5), -2px 0 24px rgba(255, 95, 210, 0.12);
+  transform: translateX(0); transition: transform 0.25s var(--ease);
+  animation: chat-overlay-in 0.35s var(--ease) both;
+}
+@keyframes chat-overlay-in { from { transform: translateX(100%); } to { transform: none; } }
+.main {
+  grid-column: 1; min-width: 0;
+  display: grid; gap: var(--gap);
+  grid-auto-flow: dense;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+/* Panel order is user-controlled (drag on the panel head, or the Move menu in app.js),
+   persisted as workhub.panelOrder and applied here as .ord-N classes on each .panel so dense
+   auto-flow places them in that order instead of document order. data-size="tall" opts a panel
+   into a taller row-span wherever the user drops it. Named grid-template-areas can't express
+   "any panel, any slot"; inline style="order: N" is blocked by the style-src CSP (no
+   'unsafe-inline'), so a fixed set of order classes is used instead. */
+.ord-1 { order: 1; } .ord-2 { order: 2; } .ord-3 { order: 3; }
+.ord-4 { order: 4; } .ord-5 { order: 5; } .ord-6 { order: 6; }
+@media (min-width: 1020px) {
+  .main {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+  /* Spans 2 row-tracks wherever dense auto-flow lands it, rather than a column-specific
+     full-height span, so "tall" behaves the same no matter which panel has it or where the
+     user moves it. */
+  .main > .panel[data-size="tall"] { grid-row: span 2; }
+}
+
+/* ---------- wide-screen main grid (3/4 columns) ----------
+   Driven by @container queries on .layout (container-type: inline-size above) so the column
+   count tracks the space actually left for .main, not just the viewport: docking the chat
+   drawer reserves its own column inside .layout, so the undocked and docked thresholds differ.
+   Pane mode (body[data-pane]) is excluded everywhere — its own !important rules already force
+   a single full-window column and must stay untouched. */
+@container (min-width: 1800px) {
+  body:not([data-pane]) .layout:not(.chat-docked) .main {
+    /* First column holds Needs You / To-do text; a bare 2fr went down to ~300px at 1700.
+       minmax(0, Nfr) on the others: a plain fr has a min-content floor, and the Workstreams
+       cards' nowrap chip rows let that column steal most of Sketch's width. */
+    grid-template-columns: minmax(320px, 2fr) minmax(480px, 4fr) minmax(0, 3fr);
+    /* Fixed-height grid so panels scroll inside instead of growing the page: Needs You and
+       Activity/Lab size to content, To-do takes the rest; tall panels span 2 rows. */
+    /* fit-content caps: a scrolling panel has ~0 min-content height, so the long Activity/Lab
+       row stops at the cap and scrolls instead of squashing the To-do row. */
+    grid-template-rows: fit-content(35vh) minmax(0, 1fr) fit-content(45vh);
+    height: calc(100vh - 168px);
+    align-items: stretch;
+  }
+  /* Panels stretch to their grid row's height; a panel's own list/body scrolls internally
+     instead of growing the page. */
+  body:not([data-pane]) .layout:not(.chat-docked) .main > .panel { display: flex; flex-direction: column; min-height: 0; }
+  body:not([data-pane]) .layout:not(.chat-docked) .main > .panel > .panel-body { flex: 1; min-height: 0; overflow-y: auto; }
+  /* Default order only: the classic placement, Workstreams tall in the middle column and Sketch
+     taking the whole third column so drawings have room. A custom order uses plain spans. */
+  body:not([data-pane]) .layout:not(.chat-docked) .main.default-order > #workstreams { grid-column: 2; grid-row: 1 / span 2; }
+  body:not([data-pane]) .layout:not(.chat-docked) .main.default-order > #sketch { grid-column: 3; grid-row: 1 / span 3; }
+}
+@container (min-width: 2300px) {
+  body:not([data-pane]) .layout:not(.chat-docked) .main {
+    grid-template-columns: minmax(300px, 2fr) minmax(480px, 4fr) minmax(280px, 2fr) minmax(0, 3fr);
+    grid-template-rows: fit-content(45vh) minmax(0, 1fr);
+  }
+  body:not([data-pane]) .layout:not(.chat-docked) .main.default-order > #workstreams { grid-column: 2; grid-row: 1 / span 2; }
+  body:not([data-pane]) .layout:not(.chat-docked) .main.default-order > #sketch { grid-column: 4; grid-row: 1 / span 2; }
+}
+/* Docked chat reserves minmax(300,380) below 1600px and minmax(360,480) at/above it (see
+   .layout.chat-docked above), so the equivalent thresholds for .main are pushed out by roughly
+   that column's width plus the gap: 1600+380+16 and 2300+480+16, rounded. */
+@container (min-width: 2200px) {
+  body:not([data-pane]) .layout.chat-docked .main {
+    grid-template-columns: minmax(320px, 2fr) minmax(480px, 4fr) minmax(0, 3fr);
+    /* fit-content caps: a scrolling panel has ~0 min-content height, so the long Activity/Lab
+       row stops at the cap and scrolls instead of squashing the To-do row. */
+    grid-template-rows: fit-content(35vh) minmax(0, 1fr) fit-content(45vh);
+    height: calc(100vh - 168px);
+    align-items: stretch;
+  }
+  body:not([data-pane]) .layout.chat-docked .main > .panel { display: flex; flex-direction: column; min-height: 0; }
+  body:not([data-pane]) .layout.chat-docked .main > .panel > .panel-body { flex: 1; min-height: 0; overflow-y: auto; }
+  /* Default order only: the classic placement, Workstreams tall in the middle column and Sketch
+     taking the whole third column so drawings have room. A custom order uses plain spans. */
+  body:not([data-pane]) .layout.chat-docked .main.default-order > #workstreams { grid-column: 2; grid-row: 1 / span 2; }
+  body:not([data-pane]) .layout.chat-docked .main.default-order > #sketch { grid-column: 3; grid-row: 1 / span 3; }
+}
+@container (min-width: 2800px) {
+  body:not([data-pane]) .layout.chat-docked .main {
+    grid-template-columns: minmax(300px, 2fr) minmax(480px, 4fr) minmax(280px, 2fr) minmax(0, 3fr);
+    grid-template-rows: fit-content(45vh) minmax(0, 1fr);
+  }
+  body:not([data-pane]) .layout.chat-docked .main.default-order > #workstreams { grid-column: 2; grid-row: 1 / span 2; }
+  body:not([data-pane]) .layout.chat-docked .main.default-order > #sketch { grid-column: 4; grid-row: 1 / span 2; }
+}
+
+.panel {
+  position: relative; padding: 14px 16px 16px; border-radius: var(--radius);
+  border: 1px solid var(--line); background: var(--glass-solid);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  transition: box-shadow 0.4s var(--ease), border-color 0.4s, --mo 0.25s ease;
+  animation: panel-in 0.6s var(--ease) backwards;
+  --mx: 50%; --my: 50%;
+}
+.main > .panel:nth-child(2) { animation-delay: 0.03s; }
+.main > .panel:nth-child(3) { animation-delay: 0.06s; }
+.main > .panel:nth-child(4) { animation-delay: 0.09s; }
+.main > .panel:nth-child(5) { animation-delay: 0.12s; }
+.main > .panel:nth-child(6) { animation-delay: 0.15s; }
+@keyframes panel-in { from { opacity: 0; transform: translateY(14px) scale(0.99); } }
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .panel { background: var(--glass); -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3); }
+}
+/* Neon ring: a gradient border drawn with a mask so the glass inside stays clear. */
+.panel::before {
+  content: ""; position: absolute; inset: -1px; padding: 1px; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(135deg, rgba(255, 95, 210, 0.7), rgba(157, 107, 255, 0.25) 35%, rgba(157, 107, 255, 0.08) 60%, rgba(87, 184, 255, 0.6));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  opacity: 0.55; transition: opacity 0.4s var(--ease);
+}
+.panel:hover { box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4), 0 0 32px rgba(157, 107, 255, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.05); }
+.panel:hover::before { opacity: 1; }
+/* HUD corner brackets: static, four small L-marks drawn as background layers (overridden by the
+   drop-edge indicator below when dragging, since that selector is more specific). */
+.panel::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0.5;
+  background-repeat: no-repeat;
+  background-image:
+    linear-gradient(var(--accent-3), var(--accent-3)), linear-gradient(var(--accent-3), var(--accent-3)),
+    linear-gradient(var(--accent-3), var(--accent-3)), linear-gradient(var(--accent-3), var(--accent-3)),
+    linear-gradient(var(--accent-3), var(--accent-3)), linear-gradient(var(--accent-3), var(--accent-3)),
+    linear-gradient(var(--accent-3), var(--accent-3)), linear-gradient(var(--accent-3), var(--accent-3));
+  background-size: 14px 2px, 2px 14px, 14px 2px, 2px 14px, 14px 2px, 2px 14px, 14px 2px, 2px 14px;
+  background-position:
+    10px 10px, 10px 10px,
+    calc(100% - 24px) 10px, calc(100% - 12px) 10px,
+    10px calc(100% - 12px), 10px calc(100% - 24px),
+    calc(100% - 24px) calc(100% - 12px), calc(100% - 12px) calc(100% - 24px);
+}
+/* Pointer-follow glow: CSS vars updated on pointermove (app.js), shown only on :hover so no JS
+   runs while the pointer is still or elsewhere. --mo is a registered custom property so the
+   browser can transition it like a number instead of snapping. */
+@property --mo { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
+.panel { background-image: radial-gradient(260px circle at var(--mx) var(--my), color-mix(in srgb, var(--accent-3) var(--mo), transparent), transparent 70%); }
+.panel:hover, .card:hover { --mo: 22%; }
+#needs.has-items { border-color: rgba(255, 180, 84, 0.4); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3), 0 0 24px rgba(255, 180, 84, 0.1); }
+.panel-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+/* ---------- drag-to-reorder (panel-head is the handle; see app.js) ---------- */
+.panel-head[draggable="true"] { cursor: grab; }
+.panel-head.dragging { cursor: grabbing; opacity: 0.6; }
+.panel[data-drop-edge] { position: relative; }
+.panel[data-drop-edge]::after {
+  content: ""; position: absolute; background: var(--accent); box-shadow: 0 0 10px var(--accent-glow);
+  z-index: 5; border-radius: 3px; pointer-events: none;
+}
+.panel[data-drop-edge="left"]::after { left: -10px; top: 10px; bottom: 10px; width: 4px; }
+.panel[data-drop-edge="right"]::after { right: -10px; top: 10px; bottom: 10px; width: 4px; }
+.panel[data-drop-edge="top"]::after { top: -10px; left: 10px; right: 10px; height: 4px; }
+.panel[data-drop-edge="bottom"]::after { bottom: -10px; left: 10px; right: 10px; height: 4px; }
+.panel-move { position: relative; }
+.move-menu {
+  position: absolute; top: calc(100% + 4px); right: 0; z-index: 25; min-width: 168px; padding: 6px;
+  border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--glass-solid);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45); display: flex; flex-direction: column; gap: 2px;
+}
+.move-menu button {
+  display: block; width: 100%; text-align: left; padding: 6px 10px; border-radius: 6px; border: 0;
+  background: transparent; color: var(--text); font-size: 13px;
+}
+.move-menu button:hover, .move-menu button:focus-visible { background: rgba(255, 95, 210, 0.14); color: var(--accent); }
+.move-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+/* Pane mode and pop-out windows never drag or show the move menu: a single full-window panel
+   has nothing to reorder against. */
+body[data-pane] .panel-head[draggable] { cursor: default; }
+body[data-pane] .move-btn, body[data-pane] .move-menu { display: none !important; }
+.panel-head h2 { display: flex; align-items: center; gap: 8px; margin: 0; font: 600 12.5px var(--mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
+.panel-head h2::before { content: ""; width: 3px; height: 13px; border-radius: 2px; background: linear-gradient(180deg, var(--accent), var(--accent-3)); box-shadow: 0 0 8px var(--accent-glow); }
+.count {
+  padding: 0 8px; border-radius: 999px; font-size: 12px; color: var(--muted);
+  background: var(--glass-2); border: 1px solid var(--line); font-variant-numeric: tabular-nums;
+}
+.ghost-btn {
+  margin-left: auto; padding: 3px 11px; border-radius: 999px; font-size: 12px;
+  border: 1px solid var(--line); background: transparent; color: var(--muted); transition: all 0.2s;
+}
+.ghost-btn:hover { color: var(--accent); border-color: var(--accent); }
+.ghost-btn[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: rgba(255, 95, 210, 0.08); }
+.panel-head .count + .ghost-btn { margin-left: auto; }
+.list { display: flex; flex-direction: column; gap: 8px; }
+
+/* ---------- pop-out (part 2): per-panel Pop out button + banner shown while popped ---------- */
+.popout-banner {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 6px 12px;
+  border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--glass-2); color: var(--muted); font-size: 13px;
+}
+.popout-banner .bring-back { margin-left: auto; }
+
+/* ---------- pane mode: a popped-out window shows exactly one panel, full window ---------- */
+body[data-pane] .pill,
+body[data-pane] .agents-badge,
+body[data-pane] .usage-meters,
+body[data-pane] .tools .search,
+body[data-pane] .state-filters,
+body[data-pane] .pop-btn,
+body[data-pane] .popout-banner { display: none !important; }
+body[data-pane] .main { grid-template-columns: minmax(0, 1fr) !important; }
+body[data-pane] .main > .panel { display: none; }
+/* !important: a panel's own .ord-N (order) and data-size="tall" (grid-row span) rules would
+   otherwise leave the lone panel out of normal flow or short of full height. */
+body[data-pane] .main > .panel[data-pane-active] { display: block !important; grid-column: 1 / -1 !important; grid-row: auto !important; width: 100%; }
+body[data-pane] #chat-slot { display: none !important; }
+/* The agent-watch pane fills the window edge-to-edge: the viewer below already draws its own
+   header/footer chrome, so the panel card framing (border, padding) would only double it up. */
+body[data-pane^="agent:"] .layout { padding: 0; height: 100vh; }
+body[data-pane^="agent:"] .main { height: 100%; }
+/* !important: the generic pane rule above forces display: block !important, which left the body
+   (and the viewer inside it) at 1px tall. */
+body[data-pane^="agent:"] .main > .panel[data-pane-active] { height: 100%; padding: 0; border-radius: 0; border: 0; display: flex !important; flex-direction: column; }
+body[data-pane^="agent:"] #agent-watch-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+body[data-pane^="agent:"] #agent-watch-container { flex: 1; min-height: 0; }
+.dim-list { margin-top: 8px; }
+.dim-list.collapsed { display: none; }
+.empty { margin: 4px 0 0; color: var(--faint); font-style: italic; }
+
+/* ---------- animations on nodes ---------- */
+.enter { animation: enter 0.42s var(--ease) both; animation-delay: var(--enter-delay, 0s); }
+@keyframes enter { from { opacity: 0; transform: translateY(10px) scale(0.985); } to { opacity: 1; transform: none; } }
+.flash { animation: flash 0.9s ease-out; }
+@keyframes flash {
+  0% { box-shadow: 0 0 0 2px var(--accent), 0 0 24px var(--accent-glow); background-color: rgba(255, 95, 210, 0.16); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+.leaving {
+  opacity: 0; transform: translateX(-12px);
+  height: 0 !important; margin-block: -4px !important; padding-block: 0 !important; border-width: 0 !important; overflow: hidden !important;
+  pointer-events: none;
+  transition: opacity 0.22s ease, transform 0.28s var(--ease), height 0.28s var(--ease), margin 0.28s var(--ease), padding 0.28s var(--ease);
+}
+.hl { animation: hl 1.7s ease-out; }
+@keyframes hl {
+  0%, 20%, 55% { outline: 2px solid var(--accent); outline-offset: 3px; box-shadow: 0 0 28px var(--accent-glow); }
+  38%, 72% { outline: 2px solid transparent; outline-offset: 7px; }
+  100% { outline: 2px solid transparent; outline-offset: 3px; box-shadow: none; }
+}
+.sel { box-shadow: 0 0 0 1px var(--accent), 0 0 18px rgba(255, 95, 210, 0.22); }
+
+/* ---------- chips ---------- */
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  padding: 1px 9px; border-radius: 999px; font-size: 12px; line-height: 1.6; white-space: nowrap;
+  border: 1px solid var(--line); background: var(--glass-2); color: var(--muted);
+  transition: background 0.35s, color 0.35s, border-color 0.35s, box-shadow 0.35s;
+}
+button.chip, a.chip { cursor: pointer; }
+a.chip:hover { text-decoration: none; }
+button.chip:hover, a.chip:hover { color: var(--text); border-color: var(--accent); }
+.state-chip, .chip[data-state] {
+  color: var(--c); border-color: color-mix(in srgb, var(--c) 55%, transparent);
+  background: color-mix(in srgb, var(--c) 14%, transparent);
+  text-transform: uppercase; letter-spacing: 0.05em; font-size: 11px; font-weight: 600;
+}
+.chip.card-chip[data-state] { text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 12px; font-family: var(--mono); }
+.chip.card-chip.missing { opacity: 0.5; cursor: default; }
+.chip.answer { color: var(--ok); border-color: rgba(74, 222, 128, 0.5); background: rgba(74, 222, 128, 0.1); }
+.chip.pr { font-family: var(--mono); }
+.chip.ticket-chip[data-state] { text-transform: none; letter-spacing: 0; font-family: var(--mono); font-size: 12px; font-weight: 500; }
+.state-chip .pdot { width: 7px; height: 7px; border-radius: 50%; background: var(--c); box-shadow: 0 0 6px var(--c); }
+[data-state="running"] .state-chip .pdot { animation: dot-pulse 1.8s ease-in-out infinite; }
+/* lightweight CSS tooltip, optional: shown for chips that carry data-tip */
+.chip[data-tip]:hover::after, .chip[data-tip]:focus-visible::after {
+  content: attr(data-tip); position: absolute; z-index: 30; transform: translateY(-130%);
+  padding: 3px 8px; border-radius: 6px; font-size: 11px; white-space: nowrap;
+  background: #0a0518; color: var(--text); border: 1px solid var(--line-strong); pointer-events: none;
+}
+.chip[data-tip] { position: relative; }
+
+/* ---------- todo ---------- */
+.todo {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 10px; align-items: start;
+  padding: 6px 10px; border-radius: var(--radius-sm);
+  border: 1px solid var(--line); background: rgba(14, 9, 30, 0.55);
+  transition: opacity 0.3s, border-color 0.25s, box-shadow 0.25s, background-color 0.3s;
+}
+.todo:hover { border-color: var(--line-strong); }
+.todo.is-decision { border-left: 3px solid var(--accent-2); }
+.todo.done { opacity: 0.55; }
+.todo.done .todo-text { text-decoration: line-through; text-decoration-color: var(--faint); }
+.todo.watching { opacity: 0.7; }
+.chip.watching-chip { font-size: 11px; padding: 1px 6px; opacity: 0.8; }
+.todo .mark { width: 22px; height: 22px; display: grid; place-items: center; margin-top: 1px; }
+.todo .check { display: grid; place-items: center; width: 22px; height: 22px; cursor: pointer; }
+.todo input[type="checkbox"] {
+  appearance: none; -webkit-appearance: none; margin: 0; width: 18px; height: 18px; cursor: pointer;
+  border-radius: 5px; border: 1.5px solid var(--line-strong); background: rgba(9, 5, 20, 0.7);
+  display: grid; place-items: center; transition: all 0.2s var(--ease);
+}
+.todo input[type="checkbox"]:hover { border-color: var(--accent); }
+.todo input[type="checkbox"]::after {
+  content: ""; width: 9px; height: 5px; border-left: 2px solid #1a0516; border-bottom: 2px solid #1a0516;
+  transform: rotate(-45deg) scale(0); margin-top: -2px; transition: transform 0.18s var(--ease);
+}
+.todo input[type="checkbox"]:checked { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 10px var(--accent-glow); }
+.todo input[type="checkbox"]:checked::after { transform: rotate(-45deg) scale(1); }
+.todo .dia { color: var(--accent-2); font-size: 15px; text-shadow: 0 0 8px var(--accent-2); }
+.todo.is-decision .check { display: none; }
+.todo:not(.is-decision) .dia { display: none; }
+/* Compact row: text spans both columns; the ticket chips (meta) and the hover-revealed
+   Chat/Note chips (note-row) share one line instead of each taking a row. */
+.todo-body { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; }
+.todo-body > .todo-text, .todo-body > .todo-actions, .todo-body > .thread, .todo-body > .box-slot { grid-column: 1 / -1; }
+.todo-body > .todo-meta-row { grid-column: 1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+.todo-body > .note-row { grid-column: 2; grid-row: 2; margin-top: 0; justify-self: end; }
+.todo-text { overflow-wrap: anywhere; }
+.todo-meta, .todo-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.todo-meta:empty, .todo-actions:empty { display: none; }
+/* Chat/Note/Edit chips: shown on hover/focus so a collapsed row stays compact, always shown
+   without a hover-capable pointer (touch) so they stay reachable. */
+.note-row, .edit-btn { opacity: 0; pointer-events: none; transition: opacity 0.15s; }
+.todo:hover .note-row, .todo:focus-within .note-row,
+.todo:hover .edit-btn, .todo:focus-within .edit-btn,
+.card:hover .note-row, .card:focus-within .note-row { opacity: 1; pointer-events: auto; }
+@media (hover: none) { .note-row, .edit-btn { opacity: 1; pointer-events: auto; } }
+.opt {
+  padding: 4px 12px; border-radius: var(--radius-sm); font-size: 13px;
+  border: 1px solid rgba(157, 107, 255, 0.5); background: rgba(157, 107, 255, 0.12); color: var(--text);
+  transition: all 0.18s var(--ease);
+}
+.opt:hover { background: rgba(157, 107, 255, 0.3); box-shadow: 0 0 14px rgba(157, 107, 255, 0.4); transform: translateY(-1px); }
+.opt:active { transform: none; }
+
+/* ---------- cards ---------- */
+.group { margin-bottom: 14px; }
+.group:last-child { margin-bottom: 0; }
+.group-head { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--c); }
+.group-head::before { content: ""; width: 9px; height: 9px; border-radius: 3px; background: var(--c); box-shadow: 0 0 10px var(--c); }
+.group-head .count { margin-left: 2px; }
+.card {
+  position: relative; border-radius: var(--radius-sm); overflow: hidden;
+  border: 1px solid var(--line); border-left: 3px solid var(--c, var(--line-strong));
+  /* Pointer-follow glow layered over the card's own gradient; --mx/--my/--mo come from the
+     .panel, .card rule above (app.js updates --mx/--my on pointermove, :hover drives --mo). */
+  background-image: radial-gradient(260px circle at var(--mx) var(--my), color-mix(in srgb, var(--accent-3) var(--mo), transparent), transparent 70%), linear-gradient(135deg, rgba(30, 18, 60, 0.7), rgba(14, 9, 30, 0.7));
+  transition: border-color 0.35s, box-shadow 0.3s, background-color 0.3s, transform 0.3s var(--ease), --mo 0.25s ease;
+  --mx: 50%; --my: 50%;
+}
+.card:hover {
+  border-color: var(--line-strong); border-left-color: var(--c); transform: translateX(2px);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.3), -4px 0 18px color-mix(in srgb, var(--c, var(--accent)) 25%, transparent);
+}
+.card[data-state="running"] { animation: run-glow 3.2s ease-in-out infinite; }
+@keyframes run-glow { 50% { box-shadow: 0 0 18px color-mix(in srgb, var(--c-running) 30%, transparent); } }
+.card[data-state="running"].enter { animation: enter 0.42s var(--ease) both; animation-delay: var(--enter-delay, 0s); }
+.card[data-state="done"], .card[data-state="landed"] { opacity: 0.85; }
+.card-toggle {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; gap: 4px 10px; align-items: center;
+  width: 100%; padding: 7px 10px 1px; background: none; border: 0; text-align: left;
+}
+.card-toggle time { color: var(--faint); font-size: 11px; white-space: nowrap; }
+.card-id { font: 600 12px var(--mono); color: var(--c); }
+.card-title { font-weight: 600; overflow-wrap: anywhere; }
+.caret { color: var(--faint); transition: transform 0.25s var(--ease); display: inline-block; }
+.card.open .caret { transform: rotate(90deg); color: var(--accent); }
+.card-line2 { display: flex; align-items: center; gap: 8px; padding: 0 10px 6px; }
+.card-status {
+  margin: 0; flex: 1 1 auto; min-width: 0; color: var(--muted); font-size: 13px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+/* Typed reveal when a card's status text changes (not on first render, see app.js typeReveal). */
+.card-status.type-in { animation: type-in 0.4s steps(20, end) both; }
+@keyframes type-in { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+.card-line2 .pr-slot { flex: 0 0 auto; }
+.detail-wrap { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.3s var(--ease); }
+.card.open .detail-wrap { grid-template-rows: 1fr; }
+.detail { min-height: 0; overflow: hidden; }
+.detail-inner { padding: 4px 12px 12px; border-top: 1px dashed var(--line); display: flex; flex-direction: column; gap: 10px; margin: 0 0 0; }
+.card:not(.open) .detail-inner { visibility: hidden; }
+
+/* ---------- live agent rows on a card ---------- */
+.card-agents { padding: 0 10px 8px; display: flex; flex-direction: column; gap: 3px; }
+.card-agents:empty { display: none; }
+.agent-summary-btn {
+  align-self: flex-start; font-size: 12px; color: var(--accent-3); background: none; border: 0; padding: 0;
+  cursor: pointer; text-decoration: underline dotted;
+}
+.agent-summary-btn:hover { color: var(--text); }
+.agent-row { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.agent-row.indent { padding-left: 16px; }
+.agent-dot { position: relative; width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; background: var(--accent-3); box-shadow: 0 0 6px var(--accent-3); }
+.agent-dot[data-status="running"] { animation: dot-pulse 1.8s ease-in-out infinite; }
+/* Heartbeat ring: an expanding, fading circle behind a live dot. Transform + opacity only, so
+   it costs nothing even looping on a tiny element. */
+.agent-dot[data-status="running"]::after, .badge[data-state="live"] .dot::after, .agents-badge[data-state="live"] .dot::after {
+  content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 1px solid currentColor;
+  opacity: 0; animation: heartbeat-ring 2s ease-out infinite;
+}
+.agent-dot[data-status="running"] { color: var(--accent-3); }
+@keyframes heartbeat-ring {
+  0% { transform: scale(0.6); opacity: 0.55; }
+  100% { transform: scale(2.2); opacity: 0; }
+}
+.agent-dot[data-status="stalled"] { background: var(--warn); box-shadow: 0 0 6px var(--warn); animation: dot-pulse 0.9s ease-in-out infinite; }
+.agent-dot[data-status="lost"] { background: var(--c-blocked, #ff6b6b); box-shadow: none; }
+.agent-dot[data-status="done"] { background: var(--ok); box-shadow: none; opacity: 0.7; }
+.agent-dot[data-status="failed"] { background: var(--c-blocked, #ff6b6b); box-shadow: none; opacity: 0.7; }
+.agent-dot[data-status="interrupted"] { background: var(--faint); box-shadow: none; }
+.agent-name { font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agent-row time { color: var(--faint); font-size: 11px; white-space: nowrap; }
+.agent-status { font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: 0.04em; }
+.agent-row[data-finished="true"] { opacity: 0.6; }
+.agent-row { cursor: pointer; }
+.agent-row:hover { color: var(--text); }
+.agent-watch-btn {
+  margin-left: auto; flex: 0 0 auto; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+  padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer;
+}
+.agent-watch-btn:hover { color: var(--accent); border-color: var(--accent); }
+
+/* ---------- agent-watch pane: P3's transcript viewer (ui/agents.js), mounted full-window ---------- */
+#agent-watch-container.chat-agents-container { position: relative; height: 100%; max-height: none; overflow: hidden; background: var(--glass-solid); }
+#agent-watch-container .chat-agents-toolbar, #agent-watch-container .chat-agents-tree, #agent-watch-container .chat-agents-empty { display: none; }
+
+/* ---------- unlinked agents group (nothing running stays invisible) ---------- */
+.unlinked-group .agent-row { gap: 8px; }
+.unlinked-group .agent-unlinked-label { font: 600 11px var(--mono); color: var(--accent-3); }
+.md { overflow-wrap: anywhere; color: #e2d8fa; }
+.md > :first-child { margin-top: 8px; }
+.md p { margin: 0 0 8px; }
+.md ul { margin: 0 0 8px; padding-left: 20px; }
+.md li { margin: 2px 0; }
+.md code { font: 12.5px var(--mono); padding: 1px 5px; border-radius: 5px; background: rgba(0, 0, 0, 0.4); border: 1px solid var(--line); color: var(--accent); }
+.md pre { margin: 0 0 8px; padding: 10px 12px; overflow-x: auto; border-radius: var(--radius-sm); background: rgba(0, 0, 0, 0.45); border: 1px solid var(--line); }
+.md pre code { padding: 0; border: 0; background: none; color: var(--text); }
+.md strong { color: #fff; }
+.detail-links, .detail-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.detail-links:empty, .detail-buttons:empty { display: none; }
+.detail h4 { margin: 0 0 6px; font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--faint); }
+.linked-todos .list { gap: 6px; }
+.cbtn {
+  padding: 5px 14px; border-radius: var(--radius-sm); font-size: 13px; font-weight: 600;
+  border: 1px solid var(--accent); background: rgba(255, 95, 210, 0.1); color: var(--accent);
+  transition: all 0.2s var(--ease);
+}
+.cbtn:hover { background: rgba(255, 95, 210, 0.24); box-shadow: 0 0 14px var(--accent-glow); }
+.cbtn.sent { border-color: var(--ok); color: var(--ok); background: rgba(74, 222, 128, 0.14); pointer-events: none; }
+.cbtn.sent::before { content: "\2713\00a0"; }
+
+.note-row { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+.icon-sm {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  height: 22px; padding: 0 8px; border-radius: var(--radius-sm); font-size: 12px;
+  border: 1px solid var(--line); background: transparent; color: var(--faint);
+  transition: all 0.18s var(--ease);
+}
+.icon-sm:hover { color: var(--accent); border-color: var(--accent); }
+.icon-sm.thread-toggle[aria-expanded="true"] { color: var(--accent-2); border-color: var(--accent-2); }
+.todo-text { display: flex; align-items: baseline; gap: 6px; }
+.todo-text > span:first-child { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.todo-text > .edit-btn { flex: 0 0 auto; }
+.todo-edit-input {
+  flex: 1 1 auto; min-width: 0; padding: 2px 6px; border-radius: 6px; font: inherit; color: var(--text);
+  background: rgba(9, 5, 20, 0.7); border: 1px solid var(--accent); outline: 0;
+}
+.thread { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: rgba(9, 5, 20, 0.4); }
+.thread-entry { display: flex; flex-direction: column; gap: 2px; }
+.thread-entry .thread-meta { display: flex; gap: 8px; align-items: baseline; font-size: 11px; color: var(--faint); }
+.thread-entry .thread-who { text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }
+.thread-entry[data-who="lead"] .thread-who { color: var(--accent-2); }
+.thread-entry[data-who="user"] .thread-who { color: var(--accent); }
+.thread-entry .thread-text { overflow-wrap: anywhere; color: #e2d8fa; font-size: 13px; }
+.history-box h4 { margin: 10px 0 4px; }
+.history-list { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: rgba(9, 5, 20, 0.4); max-height: 240px; overflow-y: auto; }
+.history-entry { display: flex; flex-direction: column; gap: 2px; }
+.history-meta { display: flex; gap: 8px; align-items: baseline; font-size: 11px; color: var(--faint); }
+.history-kind { text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }
+.history-text { overflow-wrap: anywhere; color: #e2d8fa; font-size: 13px; }
+.history-empty, .history-error { font-size: 12px; color: var(--faint); }
+.history-error { color: #e08a8a; }
+.textbox { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: rgba(9, 5, 20, 0.55); }
+.textbox textarea {
+  width: 100%; min-height: 48px; padding: 6px 8px; resize: vertical; font: inherit; color: var(--text);
+  background: rgba(6, 3, 14, 0.7); border: 1px solid var(--line); border-radius: 7px; outline: 0;
+}
+.textbox textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(255, 95, 210, 0.15); }
+.textbox-row { display: flex; gap: 8px; justify-content: flex-end; }
+.tb-send, .tb-cancel {
+  padding: 4px 12px; border-radius: var(--radius-sm); font-size: 12px; font-weight: 600;
+  border: 1px solid var(--line); background: transparent; color: var(--muted); transition: all 0.18s var(--ease);
+}
+.tb-send { border-color: var(--accent); color: var(--accent); }
+.tb-send:hover { background: rgba(255, 95, 210, 0.16); }
+.tb-cancel:hover { color: var(--text); border-color: var(--text); }
+.opt.other-opt { border-style: dashed; }
+
+/* ---------- feed ---------- */
+.feed { display: flex; flex-direction: column; max-height: 420px; overflow-y: auto; }
+.feed-item {
+  display: grid; grid-template-columns: 84px auto minmax(0, 1fr); gap: 4px 10px; align-items: baseline;
+  padding: 6px 4px; border-bottom: 1px solid rgba(190, 140, 255, 0.08);
+}
+.feed-item:last-child { border-bottom: 0; }
+.feed-item time { color: var(--faint); font: 12px var(--mono); }
+.feed-text { overflow-wrap: anywhere; color: #d9cdf3; }
+.feed-item .noticket { min-width: 1px; }
+
+/* ---------- sketch (part 3) ---------- */
+.sketch-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.sketch-tab {
+  padding: 3px 12px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line);
+  background: transparent; color: var(--muted); transition: all 0.18s var(--ease);
+}
+.sketch-tab:hover { color: var(--text); border-color: var(--accent); }
+.sketch-tab[aria-selected="true"] { color: var(--accent); border-color: var(--accent); background: rgba(255, 95, 210, 0.08); }
+.md table { border-collapse: collapse; width: 100%; margin: 0 0 8px; }
+.md th, .md td { border: 1px solid var(--line); padding: 4px 10px; text-align: left; }
+.md th { color: var(--text); background: var(--glass-2); }
+.sketch-content svg { max-width: 100%; height: auto; display: block; }
+.sketch-content h1, .sketch-content h2, .sketch-content h3, .sketch-content h4 { margin: 10px 0 6px; color: var(--text); font-weight: 600; letter-spacing: 0; text-transform: none; }
+.sketch-content h1 { font-size: 18px; } .sketch-content h2 { font-size: 16px; } .sketch-content h3 { font-size: 14px; } .sketch-content h4 { font-size: 13px; color: var(--muted); }
+.sketch-content h1:first-child, .sketch-content h2:first-child, .sketch-content h3:first-child { margin-top: 2px; }
+
+/* ---------- lab ---------- */
+.lab-grid { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; }
+.lab-grid dt { color: var(--faint); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; padding-top: 2px; }
+.lab-grid dd { margin: 0; overflow-wrap: anywhere; }
+.lab-notes { white-space: pre-wrap; }
+
+/* ---------- toasts / help ---------- */
+.toasts { position: fixed; right: 16px; bottom: 16px; z-index: 60; display: flex; flex-direction: column; gap: 8px; max-width: min(420px, calc(100vw - 32px)); }
+.toast {
+  padding: 10px 14px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong);
+  background: var(--glass-solid); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); animation: enter 0.3s var(--ease) both;
+}
+.toast.err { border-color: var(--bad); box-shadow: 0 0 20px rgba(255, 92, 122, 0.25); }
+.toast.out { opacity: 0; transform: translateY(8px); transition: all 0.3s; }
+.help { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(4, 2, 10, 0.6); }
+.help-card { padding: 18px 22px; border-radius: var(--radius); border: 1px solid var(--line-strong); background: var(--glass-solid); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6); max-width: 92vw; animation: enter 0.25s var(--ease) both; }
+.help-card h3 { margin: 0 0 10px; font-size: 14px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); }
+.help-card dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin: 0; }
+.help-card dd { margin: 0; color: var(--muted); }
+kbd { font: 12px var(--mono); padding: 1px 6px; border-radius: 5px; border: 1px solid var(--line-strong); background: var(--glass-2); }
+
+/* ---------- chat drawer chrome (chat.js/chat.css own the widget inside #chat-mount) ---------- */
+.chat-drawer-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 12px; border-bottom: 1px solid var(--line); flex: 0 0 auto;
+  background: linear-gradient(90deg, rgba(255, 95, 210, 0.08), rgba(157, 107, 255, 0.04) 50%, rgba(87, 184, 255, 0.06));
+}
+.chat-drawer-title {
+  display: flex; align-items: center; gap: 8px; font: 700 12.5px var(--mono); letter-spacing: 0.16em; text-transform: uppercase;
+  background: var(--neon); -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.chat-drawer-title::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: dot-pulse 2.4s ease-in-out infinite; }
+.chat-drawer-actions { display: flex; gap: 6px; }
+#chat-pin-btn[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: rgba(255, 95, 210, 0.08); }
+.chat-mount { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* chat.css sizes .chat-widget as a column with height 100%; inside the drawer it must also fill the width. */
+.chat-mount > .chat-widget { flex: 1; min-height: 0; width: 100%; min-width: 0; }
+.chat-unavailable { padding: 16px 14px; color: var(--muted); }
+.chat-unavailable p { margin: 0 0 8px; }
+.chat-unavailable code { display: block; padding: 8px 10px; border-radius: var(--radius-sm); background: rgba(0, 0, 0, 0.4); border: 1px solid var(--line); color: var(--accent); font: 12px var(--mono); overflow-wrap: anywhere; }
+#chat-toggle-btn[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.chat-about-btn { color: var(--accent-2); }
+.chat-about-btn:hover { color: var(--accent); border-color: var(--accent); }
+
+/* ---------- token expired (stale PWA start_url / popout token) ---------- */
+.token-expired {
+  position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 24px;
+  background: var(--bg0); color: var(--text); text-align: center; font-size: 15px;
+}
+.token-expired p { margin: 0; max-width: 480px; }
+
+/* ---------- window-controls-overlay (installed PWA / app-mode window, no OS title bar) ---------- */
+@media (display-mode: window-controls-overlay) {
+  .topbar {
+    -webkit-app-region: drag;
+    padding-left: max(12px, env(titlebar-area-x, 0px));
+    padding-right: max(12px, calc(100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100%)));
+    min-height: env(titlebar-area-height, 40px);
+  }
+  .topbar button, .topbar input, .topbar a, .topbar label {
+    -webkit-app-region: no-drag;
+  }
+  /* Pane mode has no topbar content to speak of; the panel's own head becomes the drag bar. */
+  body[data-pane] .main > .panel[data-pane-active] > .panel-head {
+    -webkit-app-region: drag;
+  }
+  body[data-pane] .main > .panel[data-pane-active] > .panel-head button,
+  body[data-pane] .main > .panel[data-pane-active] > .panel-head input {
+    -webkit-app-region: no-drag;
+  }
+}
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: linear-gradient(180deg, rgba(255, 95, 210, 0.35), rgba(157, 107, 255, 0.3), rgba(87, 184, 255, 0.35)); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: linear-gradient(180deg, rgba(255, 95, 210, 0.6), rgba(157, 107, 255, 0.5), rgba(87, 184, 255, 0.6)); background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------- responsive ---------- */
+@media (max-width: 720px) {
+  .topbar { grid-template-columns: 1fr auto; grid-template-areas: "brand pill" "tools tools" "filters filters"; }
+  .tools { width: 100%; }
+  .search { flex: 1; }
+  .search input { width: 100%; }
+  html { scroll-padding-top: 190px; }
+}
+@media (max-width: 540px) {
+  body { font-size: 15px; }
+  .panel { padding: 12px 12px 14px; }
+  .fchip { padding: 6px 12px; }
+  .icon-btn { width: 42px; height: 42px; }
+  .search input { padding: 11px 0; }
+  .ghost-btn { padding: 7px 14px; }
+  .opt, .cbtn { padding: 9px 16px; min-height: 40px; }
+  .todo { padding: 11px 12px; }
+  .todo .mark, .todo .check { width: 28px; height: 28px; }
+  .todo input[type="checkbox"] { width: 22px; height: 22px; }
+  .card-toggle { grid-template-columns: minmax(0, 1fr) auto auto auto; padding-top: 12px; }
+  .card-toggle .card-id { grid-column: 1 / -1; }
+  .feed-item { grid-template-columns: auto minmax(0, 1fr); }
+  .feed-item .feed-text { grid-column: 1 / -1; }
+  .lab-grid { grid-template-columns: 1fr; gap: 2px; }
+  .lab-grid dd { margin-bottom: 8px; }
+  .help-card dl { grid-template-columns: 1fr; gap: 2px; }
+  .help-card dd { margin-bottom: 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  .hl { outline: 2px solid var(--accent); outline-offset: 3px; }
+}
+
+/* The drawer head already has a Pop out button; hide the widget's own so there is only one. */
+#chat-mount .chat-popout-btn { display: none; }
+
+/* ---------- animated grid backdrop (canvas, see app.js initBgCanvas) ---------- */
+#bg-canvas { position: fixed; inset: 0; z-index: -3; width: 100vw; height: 100vh; pointer-events: none; }
+/* When the canvas is animating, the header/panels drop backdrop-filter for a solid-ish tint
+   instead: blurring the moving canvas every frame is exactly the re-blur cost this file's
+   2026-11-04 performance fix removed, and a solid background looks almost identical. When the
+   setting is off (or prefers-reduced-motion), the canvas is hidden and blur comes back since
+   there is nothing behind it to re-sample. */
+body[data-bg="canvas"] .topbar,
+body[data-bg="canvas"] .panel,
+body[data-bg="canvas"] .layout.chat-docked #chat-slot {
+  background: var(--glass-solid) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+
+/* ---------- header settings popover (model / thinking / default) ---------- */
+.settings-wrap { position: relative; }
+.settings-pop {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 40; width: 300px; padding: 12px 14px;
+  border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--glass-solid);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5); display: flex; flex-direction: column; gap: 10px;
+}
+.settings-title { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.settings-field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--faint); letter-spacing: 0.06em; text-transform: uppercase; }
+.settings-field select { font: 13px inherit; text-transform: none; letter-spacing: 0; color: var(--text); background: rgba(10, 15, 32, 0.8); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 6px 8px; }
+.settings-field select:disabled { opacity: 0.5; }
+.settings-field select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(255, 95, 210, 0.15); outline: none; }
+.settings-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+.settings-default { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 10px; }
+.settings-default .ghost-btn:disabled { opacity: 0.55; cursor: default; }
+.settings-note { margin: 0; font-size: 12px; color: var(--muted); }
+body[data-pane] .settings-wrap { display: none; }
+/* The header owns model/thinking now; hide the chat widget's own options bar in the drawer. */
+#chat-mount .chat-options-bar { display: none; }
+.usage-track { position: relative; display: inline-flex; }
+.usage-pace { position: absolute; inset: -3px 0; width: 100%; height: calc(100% + 6px); overflow: visible; pointer-events: none; }
+.usage-pace line { stroke: var(--text); stroke-width: 2; opacity: 0.85; }
+/* Pace colour (fill vs the elapsed tick): green on pace, blue/grey behind (unused allowance),
+   amber then red ahead. The 80/92 budget thresholds (data-level) still win. */
+.usage-meter { --pace-c: var(--ok); }
+.usage-meter[data-pace="behind"] { --pace-c: var(--accent-3); }
+.usage-meter[data-pace="under"] { --pace-c: var(--muted); }
+.usage-meter[data-pace="ahead"] { --pace-c: var(--warn); }
+.usage-meter[data-pace="over"] { --pace-c: var(--bad); }
+.usage-meter:not([data-level="warn"]):not([data-level="block"]) meter::-webkit-meter-optimum-value { background: var(--pace-c); }
+.usage-meter:not([data-level="warn"]):not([data-level="block"]) meter::-moz-meter-bar { background: var(--pace-c); }
+.usage-meter:not([data-level="warn"]):not([data-level="block"]) .usage-meter-pct { color: var(--pace-c); }
+/* The viewer draws its own title bar; the board header would push its Steer box below the window. */
+body[data-pane^="agent:"] .topbar, body[data-pane^="agent:"] body > header, body[data-pane^="agent:"] header { display: none !important; }
+
+/* ---------- performance (2026-11-04) ----------
+   The always-on animations repainted the whole page every frame: the aurora layer sits behind
+   every backdrop-filter panel, so each frame re-blurred all of them (~56 style recalcs/s and
+   ~29% of a core at idle). Keep the look, drop the motion; panels and the header blur a static
+   background now, which the compositor caches. */
+body::after, .topbar::after, .brand h1 { animation: none !important; }
+.logo { will-change: transform; }
+/* A running card keeps its glow, static: animating box-shadow repaints the blurred panel under it. */
+.card[data-state="running"]:not(.enter) { animation: none; box-shadow: 0 0 14px color-mix(in srgb, var(--c-running) 22%, transparent); }
+body::after { will-change: auto; }
+/* Live dots still pulse, but only opacity (compositor-only), not transform + box-shadow. */
+@keyframes dot-pulse { 50% { opacity: 0.35; } }
+/* Text buttons in the header (Chat, Restart) size to their label; .icon-btn's fixed 34px
+   width is for single glyphs (?, gear) and clipped "Chat". */
+#chat-toggle-btn, #restart-btn { width: auto; min-width: 34px; padding: 0 12px; }
+
+/* ---------- HUD frame (2026-11-04): square panels framed by corner brackets ----------
+   Replaces the rounded neon box: no border radius, no full border, the gradient ring off, and
+   the brackets sit exactly on the four corners (the old offsets didn't line up at the right).
+   A faint hairline runs between the top brackets so the panel still reads as a unit. */
+.panel { border-radius: 0; border-color: transparent; box-shadow: none; }
+.panel::before {
+  /* Static HUD trim, all one layer: top hairline with a bright centre notch, a dotted run along
+     the bottom, and small ticks halfway down each side. Nothing here animates. */
+  inset: 0; padding: 0; border-radius: 0; -webkit-mask: none; mask: none; opacity: 1;
+  background:
+    linear-gradient(90deg, transparent calc(50% - 22px), rgba(87, 184, 255, 0.85) calc(50% - 22px), rgba(87, 184, 255, 0.85) calc(50% + 22px), transparent calc(50% + 22px)) 0 0 / 100% 2px no-repeat,
+    linear-gradient(90deg, transparent 30px, rgba(157, 107, 255, 0.22) 30px, rgba(157, 107, 255, 0.22) calc(50% - 30px), transparent calc(50% - 30px), transparent calc(50% + 30px), rgba(157, 107, 255, 0.22) calc(50% + 30px), rgba(157, 107, 255, 0.22) calc(100% - 30px), transparent calc(100% - 30px)) 0 0 / 100% 1px no-repeat,
+    radial-gradient(circle, rgba(157, 107, 255, 0.45) 1px, transparent 1.5px) 0 calc(100% - 1px) / 8px 3px repeat-x,
+    linear-gradient(rgba(87, 184, 255, 0.55), rgba(87, 184, 255, 0.55)) 0 50% / 6px 1px no-repeat,
+    linear-gradient(rgba(87, 184, 255, 0.55), rgba(87, 184, 255, 0.55)) 100% 50% / 6px 1px no-repeat;
+  -webkit-mask: linear-gradient(90deg, transparent 30px, #000 30px, #000 calc(100% - 30px), transparent calc(100% - 30px)) 0 100% / 100% 3px no-repeat, linear-gradient(#000, #000) 0 0 / 100% calc(100% - 3px) no-repeat;
+  mask: linear-gradient(90deg, transparent 30px, #000 30px, #000 calc(100% - 30px), transparent calc(100% - 30px)) 0 100% / 100% 3px no-repeat, linear-gradient(#000, #000) 0 0 / 100% calc(100% - 3px) no-repeat;
+}
+/* Panel index: "01 //" before each title, from a CSS counter in document order. */
+.main { counter-reset: hud-panel; }
+.main > .panel { counter-increment: hud-panel; }
+.panel-head::before {
+  content: counter(hud-panel, decimal-leading-zero) " //"; font: 500 10px var(--mono); letter-spacing: 0.12em;
+  color: rgba(87, 184, 255, 0.55); margin-right: -2px;
+}
+body[data-pane] .panel-head::before { content: none; }
+.panel:hover { box-shadow: none; }
+.panel:hover::before { opacity: 1; }
+.panel::after {
+  /* Open HUD corners: each corner is one 22px SVG with the two arms stopping short of the
+     corner and a pink dot in the gap, the same on all four (one image per corner, so no
+     sub-pixel drift between arms). */
+  border-radius: 0; opacity: 0.75; transition: opacity 0.3s var(--ease);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22'%3E%3Cpath d='M6 1H22M1 6V22' fill='none' stroke='%2357b8ff' stroke-width='2'/%3E%3Ccircle cx='1.5' cy='1.5' r='1.4' fill='%23ff5fd2'/%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22'%3E%3Cpath d='M0 1H16M21 6V22' fill='none' stroke='%2357b8ff' stroke-width='2'/%3E%3Ccircle cx='20.5' cy='1.5' r='1.4' fill='%23ff5fd2'/%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22'%3E%3Cpath d='M1 0V16M6 21H22' fill='none' stroke='%2357b8ff' stroke-width='2'/%3E%3Ccircle cx='1.5' cy='20.5' r='1.4' fill='%23ff5fd2'/%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22'%3E%3Cpath d='M21 0V16M0 21H16' fill='none' stroke='%2357b8ff' stroke-width='2'/%3E%3Ccircle cx='20.5' cy='20.5' r='1.4' fill='%23ff5fd2'/%3E%3C/svg%3E");
+  background-size: 22px 22px;
+  background-position: 0 0, 100% 0, 0 100%, 100% 100%;
+}
+.panel:hover::after { opacity: 1; }

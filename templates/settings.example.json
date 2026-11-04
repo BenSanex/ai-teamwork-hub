@@ -1,0 +1,7 @@
+{
+  "defaultProvider": "claude-bridge",
+  "defaultModel": "claude-sonnet-5-5",
+  "enabledModels": ["claude-bridge/*"],
+  "packages": ["npm:pi-claude-bridge"],
+  "followUpMode": "all"
+}

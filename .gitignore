@@ -1,0 +1,39 @@
+node_modules/
+*.log
+host.log
+
+# Screenshots and images: never committed. App icons are the only allowlisted images
+# (keep in sync with scripts/hooks/check-staged.mjs).
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.bmp
+*.ico
+*.svg
+*.tif
+*.tiff
+*.heic
+*.avif
+verify/shots/
+!extensions/canvas/ui/icons/*.png
+
+# Runtime and personal state lives in the agent dir, never in the repo.
+.workhub/
+.pi/
+agent/
+*.sqlite
+*.sqlite-*
+*.db
+evidence/
+tmp/
+token
+*.token
+telegram.json
+auth.json
+.env
+.env.*
+
+# Local denylist for the pre-commit hook (it holds the very strings it blocks).
+.denylist

@@ -10,7 +10,7 @@
 // extensions/ is replaced on every run: the import's extensions (minus excludes), then the repo's
 // own extensions/ on top. Without an import, that is the repo's extensions only.
 //
-// Not copied: sessions, durable, canvas-host, telegram.json, subagent run records, logs,
+// Not copied: sessions, canvas-host, telegram.json, subagent run records, logs,
 // evidence, tmp, locks. canvas.sqlite and the rest of the runtime state are always kept.
 import * as fs from "node:fs";
 import * as os from "node:os";

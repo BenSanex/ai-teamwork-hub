@@ -41,7 +41,8 @@ script builds the agent dir (`~/.workhub/agent`) from `templates/`:
 - `settings.json` from `templates/settings.example.json` (pi-claude-bridge pinned to the
   installed version),
 - `AGENTS.md` from `templates/AGENTS.example.md` (a generic chief-of-staff role),
-- `agents/*.md` from `templates/agents/` (`project-lead`, `explorer`, `code-monkey`),
+- `agents/*.md` from `templates/agents/` (`project-lead`, `explorer`, `code-monkey`,
+  `test-runner`, `devils-advocate`, `security-code-reviewer`, `comment-sicko`),
 - `extensions/` from this repo's `extensions/`,
 - `npm/node_modules` as a junction (symlink elsewhere) to the repo's `node_modules`.
 
@@ -63,6 +64,22 @@ node src/cli.ts status|stop|restart|upgrade|logs [-f]
 
 `scripts/install-logon-task.ps1 [-Port 7788] [-Hidden] [-DryRun]` registers a Windows
 Scheduled Task that starts the supervisor at logon; `scripts/uninstall-logon-task.ps1` removes it.
+
+## Extensions
+
+| Extension | What it adds |
+|---|---|
+| `canvas` | The board and its `canvas_*` tools. |
+| `subagent` | The `subagent` tool (leads and workers as separate pi processes), `steer_subagent`, `expect_wait`, `report_up` and the run tree. |
+| `usage-limits` | Reads the 5-hour and 7-day subscription usage for the board meters and `budget-guard`. |
+| `budget-guard` | Refuses new dispatches once 5-hour usage crosses `PI_BUDGET_BLOCK` (default 92%), warns at `PI_BUDGET_WARN` (80%); `budget_status` tool. Unknown usage never blocks. |
+| `watchdog` | Every 2 minutes, alerts the chief of staff once when a running lead or worker shows no progress for 15 minutes or its process has died. |
+| `claude-web` | `web_search` and `web_fetch` through a short headless Claude Agent SDK query limited to Claude's web tools. Model and timeouts in `<agent dir>/claude-web.json`. |
+| `btw` | `/btw <question>`: a side question answered from the conversation without entering it. |
+| `exit-command` | `/exit` and `/q` as aliases for `/quit`. |
+| `telegram` | Mirrors replies to a Telegram bot; loads only with `WORKHUB_TELEGRAM=1`. |
+
+Any of them can be left out with `WORKHUB_EXCLUDE_EXTENSIONS` or `excluded-extensions.txt`.
 
 ## Where things live
 
@@ -92,6 +109,7 @@ conventions and credentials.
 | `WORKHUB_OPEN_ROOTS` | unset | Extra roots that "open local path" may open, separated by `;`. Absolute paths only; UNC shares work. The home folder is always allowed. |
 | `WORKHUB_EXCLUDE_EXTENSIONS` | unset | Comma-separated extension names not to load. `<agent dir>/excluded-extensions.txt` (one per line, `#` comments) adds more. |
 | `WORKHUB_TELEGRAM` | unset | `1` loads the bundled Telegram extension. |
+| `PI_BUDGET_WARN` / `PI_BUDGET_BLOCK` | `80` / `92` | 5-hour usage percentages at which `budget-guard` warns and stops new dispatches. `PI_BUDGET_BLOCK=0` pauses all dispatches. |
 | `WORKHUB_DENYLIST_FILE` | unset | Extra denylist file for the pre-commit hook. |
 
 The host and supervisor set the internal variables themselves (`PI_CANVAS_DIR`, `PI_CANVAS_SEED`,
@@ -118,6 +136,7 @@ can run next to Workhub.
 
 ```
 cd extensions/canvas && node test/harness.ts     # canvas store, server and agents tests
+node extensions/watchdog/test/unit.ts            # watchdog stall and death rules
 ```
 
 `verify/*.py` and `extensions/canvas/test/browser/*.py` are headless-Chrome probes against a

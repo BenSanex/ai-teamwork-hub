@@ -13,15 +13,15 @@
  * needed - the agent dir env var, a run record's shape, and the pid liveness check - are
  * reimplemented minimally here instead.
  *
- * Liveness staleness (stalled) reads an optional per-run progress clock published on globalThis
- * under Symbol.for("watchdog.run-state"), the same no-import registry pattern sessions.ts's ROOT_ID
- * uses; absent it, a run's startedAt stands in.
+ * Liveness staleness (stalled) reads extensions/watchdog's per-run progress clock, published on
+ * globalThis under Symbol.for("watchdog.run-state"), the same no-import registry pattern
+ * sessions.ts's ROOT_ID uses; with watchdog excluded, a run's startedAt stands in.
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-// Matches the stall threshold of whatever publishes the progress clock above; not imported, since that publisher is optional.
+// Same value as watchdog/pure.ts's STALL_THRESHOLD_MS; not imported, so excluding watchdog cannot break the canvas.
 const STALL_THRESHOLD_MS = 15 * 60 * 1000;
 
 export type AgentStatus = "running" | "lost" | "done" | "failed" | "interrupted";
@@ -53,7 +53,6 @@ interface RunRecord {
 	status: "running" | "done" | "failed" | "interrupted";
 	finishedAt?: string;
 	parentRunId: string | null;
-	runner?: "spawned" | "durable";
 	model?: string;
 	pid?: number;
 	lastActivityAt?: string;
@@ -129,7 +128,7 @@ function watchdogLastProgressMs(sessionId: string): number | undefined {
 }
 
 function isStalled(run: RunRecord, nowMs: number): boolean {
-	if (run.status !== "running" || run.runner === "durable") return false;
+	if (run.status !== "running") return false;
 	const lastProgressMs = watchdogLastProgressMs(run.sessionId) ?? Date.parse(run.startedAt);
 	return Number.isFinite(lastProgressMs) && nowMs - lastProgressMs >= STALL_THRESHOLD_MS;
 }
@@ -137,7 +136,6 @@ function isStalled(run: RunRecord, nowMs: number): boolean {
 /** A "running" record whose OS process has died is shown as lost, never as running. */
 function effectiveStatus(run: RunRecord): AgentStatus {
 	if (run.status !== "running") return run.status;
-	if (run.runner === "durable") return "running"; // no OS child process of its own to check
 	if (run.pid !== undefined && !isProcessAlive(run.pid)) return "lost";
 	return "running";
 }

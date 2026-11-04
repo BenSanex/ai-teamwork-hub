@@ -26,7 +26,7 @@
 
   // ---------- local file paths ----------
   // Windows drive path, ~-relative path, or UNC path. Stops at whitespace/quotes/brackets so a
-  // path embedded in a sentence or list doesn't swallow trailing punctuation.
+  // path embedded in a sentence or list doesn't swallow a trailing period, comma or bracket.
   const PATH_RE = /(?:[A-Za-z]:\\|~[\\/]|\\\\(?=[^\s\\]))[^\s`"'()[\],;]*/g;
   function mkPathLink(text) {
     const a = document.createElement('a');
@@ -1631,8 +1631,8 @@
     return {
       rev: 1, serverTime: ago(0), openCount: 3,
       workstreams: [
-        { id: 'ABC-101', title: 'Worker pool token cleanup repro', state: 'running', status: 'Swapping build tag v3 into the lab; waiting on postflight=done.', pr: { repo: 'web', id: '251', reviewer: 'Alex Rivera', url: 'https://bitbucket.org/example/web/pull-requests/251' }, updatedAt: ago(3), detail: 'Repro plan:\n- Install **v2** build (pass)\n- Install **v3** build (fail)\n- Compare `worker` token handles\n\nEvidence lives in `C:\\lab-deploy\\evidence`.\n\n```\nGet-Process worker | Select Id,Handles\n```\nSee https://example.com/runbook.', links: [{ label: 'Runbook', url: 'https://example.com/runbook' }, { label: 'Bad link', url: 'javascript:alert(1)' }], buttons: ['Retry', 'Collect logs'] },
-        { id: 'API-7', title: 'Database upgrade script for 7.0', state: 'waiting-review', status: 'PR open, waiting on review.', pr: { repo: 'api', id: '612', reviewer: 'Sam Lee', url: 'https://bitbucket.org/example/api/pull-requests/612' }, updatedAt: ago(42), detail: 'One script per release: **Script2100**.\n\nNo edits to shipped migrations.', links: [], buttons: [] },
+        { id: 'ABC-101', title: 'Worker pool token cleanup repro', state: 'running', status: 'Swapping build tag v3 into the lab; waiting on postflight=done.', pr: { repo: 'web', id: '251', reviewer: 'Alex Rivera', url: 'https://git.example.com/web/pull-requests/251' }, updatedAt: ago(3), detail: 'Repro plan:\n- Install **v2** build (pass)\n- Install **v3** build (fail)\n- Compare `worker` token handles\n\nEvidence lives in `C:\\lab-deploy\\evidence`.\n\n```\nGet-Process worker | Select Id,Handles\n```\nSee https://example.com/runbook.', links: [{ label: 'Runbook', url: 'https://example.com/runbook' }, { label: 'Bad link', url: 'javascript:alert(1)' }], buttons: ['Retry', 'Collect logs'] },
+        { id: 'API-7', title: 'Database upgrade script for 7.0', state: 'waiting-review', status: 'PR open, waiting on review.', pr: { repo: 'api', id: '612', reviewer: 'Sam Lee', url: 'https://git.example.com/api/pull-requests/612' }, updatedAt: ago(42), detail: 'One script per release: **Script2100**.\n\nNo edits to shipped migrations.', links: [], buttons: [] },
         { id: 'XYZ-7', title: 'Auth service hotfix', state: 'waiting-user', status: 'Needs a decision on the rollout proof.', pr: null, updatedAt: ago(125), detail: 'Diff ready. Rollout proof staged.', links: [], buttons: ['Run proof'] },
         { id: 'WEB-12', title: 'CI link for test migration', state: 'blocked', status: 'Blocked: signing prompt on the build agent.', pr: { repo: 'web', id: '117', reviewer: 'Alex Rivera' }, updatedAt: ago(60 * 26), detail: '', links: [], buttons: [] },
         { id: 'ABC-102', title: 'Parked draft PR', state: 'landed', status: 'Merged to release/6.9.8.', pr: { repo: 'web', id: '249' }, updatedAt: ago(60 * 24 * 3), detail: 'Landed.', links: [], buttons: [] },

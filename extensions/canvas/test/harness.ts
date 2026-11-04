@@ -1038,13 +1038,6 @@ await check("computeAgents: a running record with a dead pid shows as lost, neve
 	assert.equal(agents[0].status, "lost");
 });
 
-await check("computeAgents: a durable run (no OS pid to check) stays running", () => {
-	const now = Date.now();
-	const durable = makeRun({ sessionId: "d1", sessionName: "X-1-lead", runner: "durable" });
-	const agents = computeAgents([durable], now);
-	assert.equal(agents[0].status, "running");
-});
-
 await check("computeAgents: a done run finished under 10 minutes ago is kept, with its final status", () => {
 	const now = Date.now();
 	const recentDone = makeRun({ sessionId: "r1", sessionName: "X-1-done-recent", status: "done", finishedAt: new Date(now - 2 * 60_000).toISOString() });

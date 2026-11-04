@@ -26,7 +26,7 @@ function el(tag, cls, text) {
 }
 
 // Windows drive path, ~-relative path, or UNC path. Stops at whitespace/quotes/brackets so a
-// path embedded in a sentence or list doesn't swallow trailing punctuation.
+// path embedded in a sentence or list doesn't swallow a trailing period, comma or bracket.
 const LOCAL_PATH_RE = /(?:[A-Za-z]:\\|~[\\/]|\\\\(?=[^\s\\]))[^\s`"'()[\],;]*/g;
 function mkPathLink(text) {
 	const a = document.createElement("a");

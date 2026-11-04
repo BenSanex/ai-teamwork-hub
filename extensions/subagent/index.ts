@@ -57,9 +57,8 @@ import { describeRun, reattachableRuns, SubagentTreeMonitor } from "./tree-widge
  * Shared by the tool, which reports activity, and the TUI, which draws it.
  *
  * Kept on globalThis under a Symbol.for key, same reason as ROOT_ID and
- * BACKGROUND_JOBS_KEY: pi re-evaluates extensions on /reload, and
- * extensions/durable-subagent (a separate module) drives the same instance's
- * begin()/end() around its own in-process dispatches so one tree shows both.
+ * BACKGROUND_JOBS_KEY: pi re-evaluates extensions on /reload, and a fresh
+ * monitor would otherwise lose track of runs dispatched before the reload.
  */
 const TREE_MONITOR_KEY = Symbol.for("subagent.tree-monitor");
 const treeMonitor: SubagentTreeMonitor = ((globalThis as any)[TREE_MONITOR_KEY] ??= new SubagentTreeMonitor());
@@ -699,7 +698,6 @@ function recoverInterruptedProcessRuns(pi: ExtensionAPI): void {
 
 	for (const run of listRuns(500)) {
 		if (run.status !== "running") continue;
-		if (run.runner === "durable") continue;
 
 		let dead: boolean;
 		if (run.pid !== undefined) {
@@ -844,57 +842,6 @@ export default function (pi: ExtensionAPI) {
 							},
 						],
 						isError: true,
-					};
-				}
-				if (run.runner === "durable") {
-					// A durable lead runs in-process, in this same pi, rather than as a
-					// child pi process with its own down-inbox. Reach it through the
-					// live-conversation registry extensions/durable-subagent keeps on
-					// globalThis (see that file's LIVE_JOBS_KEY), not postSteerMessage.
-					const liveJobs = (globalThis as any)[Symbol.for("durable-subagent.live-jobs")] as
-						| Map<string, { conversation: { submit: (draft: unknown, context: unknown) => Promise<unknown> }; context: unknown }>
-						| undefined;
-					const job = liveJobs?.get(run.sessionId);
-					if (!job) {
-						return {
-							content: [
-								{
-									type: "text",
-									text:
-										`"${run.sessionName}" is not live in this pi process (status: ${run.status}). ` +
-										"A durable run only accepts steering while its own dispatch is still in flight here; " +
-										"restart it with durable_subagent and resume instead.",
-								},
-							],
-							isError: true,
-						};
-					}
-					try {
-						// pi-durable admits this at once; the Claude Agent SDK provider behind it has no
-						// mid-stream interrupt (see pi-durable-lab/bridge/README.md "Differences from
-						// pi-claude-bridge"), so in practice it lands at the next turn boundary rather than
-						// inside whatever tool call is running right now.
-						await job.conversation.submit({ type: "input", content: params.message.trim(), whenBusy: "steer" }, job.context);
-					} catch (err) {
-						return {
-							content: [
-								{
-									type: "text",
-									text: `Failed to queue message for ${run.sessionName}: ${err instanceof Error ? err.message : String(err)}`,
-								},
-							],
-							isError: true,
-						};
-					}
-					return {
-						content: [
-							{
-								type: "text",
-								text:
-									`Queued for ${run.sessionName}. Note: delivery waits for the current turn boundary, not a true ` +
-									"mid-stream interrupt (the durable Claude provider does not support one).",
-							},
-						],
 					};
 				}
 				if (run.status !== "running") {
@@ -1856,15 +1803,12 @@ function finalizeBackgroundJob(
 		}
 		// A resume outside this process's backgroundJobs tracking (e.g. the chief of
 		// staff resuming the session directly, not through another dispatch) rewrites
-		// the persisted record's identity - pid for a spawned process, hostPid for a
-		// durable conversation - before it starts. If the record has since moved on
-		// from the identity this promise belongs to, a newer attempt already settled
+		// the persisted record's pid before it starts. If the record has since moved on
+		// from the pid this promise belongs to, a newer attempt already settled
 		// (or is still running) and this stale result must not land on top of it.
 		const latest = findRun(run.sessionId);
 		if (latest) {
-			const identityMoved =
-				(run.pid !== undefined && latest.pid !== run.pid) ||
-				(run.hostPid !== undefined && latest.hostPid !== run.hostPid);
+			const identityMoved = run.pid !== undefined && latest.pid !== run.pid;
 			if (identityMoved) return;
 		}
 	}
@@ -1955,14 +1899,6 @@ function openRunInTerminal(run: SubagentRun, ctx: { ui: { notify: (m: string, l:
 	if (typeof openInHost === "function") {
 		openInHost(run.sessionId);
 		ctx.ui.notify(`Opened ${run.sessionName} in the agents panel.`, "info");
-		return;
-	}
-	if (run.runner === "durable") {
-		// Not a `pi` session on disk to reattach to: durable_subagent with resume is how you continue it.
-		ctx.ui.notify(
-			`"${run.sessionName}" is a durable run, not a spawned session. Continue it with durable_subagent, resume: "${run.sessionName}".`,
-			"info",
-		);
 		return;
 	}
 	const invocation = getPiInvocation(buildReattachArgs(run));

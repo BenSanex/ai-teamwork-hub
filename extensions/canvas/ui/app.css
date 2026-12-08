@@ -24,6 +24,9 @@
   --gap: 16px;
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: "Cascadia Code", ui-monospace, "SF Mono", Consolas, "Liberation Mono", monospace;
+  --font-head: var(--mono);
+  --head-transform: uppercase;
+  --head-variant: normal;
   --ease: cubic-bezier(0.22, 0.8, 0.28, 1);
   --c-running: #57b8ff;
   --c-waiting-review: #b48cff;
@@ -31,6 +34,149 @@
   --c-blocked: #ff4f7b;
   --c-landed: #52f2a4;
   --c-done: #7f78a6;
+}
+
+/* ---------- theme: zen (Japanese garden) ----------
+   Same variable names as the neon :root above, switched by html[data-theme="zen"] (set in app.js
+   before first paint, from the header settings popover, persisted as workhub.theme). A plain
+   attribute selector on html (0,1,1) already beats :root (0,1,0), so these win without !important
+   and every component that reads the vars above (panels, chips, cards, scrollbar...) re-themes
+   for free; only the neon-specific effects below (HUD brackets, scanline, glow) need their own
+   override because they are not expressed through variables. */
+html[data-theme="zen"] {
+  color-scheme: light;
+  --bg0: #ece1cb;
+  --bg1: #f8f2e6;
+  --glass: rgba(252, 248, 240, 0.86);
+  --glass-solid: #fbf6ec;
+  --glass-2: rgba(222, 205, 171, 0.4);
+  --line: rgba(107, 79, 45, 0.22);
+  --line-strong: rgba(90, 64, 34, 0.4);
+  --text: #2a241e;
+  --muted: #6b5c48;
+  --faint: #9c8d76;
+  --accent: #d98aa0;
+  --accent-2: #7c8a5e;
+  --accent-3: #8a6a42;
+  --accent-glow: rgba(217, 138, 160, 0.22);
+  --neon: linear-gradient(90deg, #c97690, #8a6a42 50%, #7c8a5e);
+  --ok: #5f7a4a;
+  --warn: #c0793f;
+  --bad: #a8503f;
+  --radius: 3px;
+  --radius-sm: 2px;
+  --font-head: "Yu Mincho", "Hiragino Mincho ProN", Georgia, serif;
+  --head-transform: none;
+  --head-variant: small-caps;
+  --c-running: #6b8fae;
+  --c-waiting-review: #8a7aa8;
+  --c-waiting-user: #c0793f;
+  --c-blocked: #a8503f;
+  --c-landed: #5f7a4a;
+  --c-done: #a89a84;
+}
+
+/* ---------- theme: frost (Nordic frost) ----------
+   Same mechanism as zen above, but a separate data-theme (not a zen variant), so none of zen's
+   overrides below apply. Keeps the neon :root's backdrop-filter blur on panels/header (frost is
+   frosted glass, not zen's flat paper), so only the variables and the literal-colour overrides
+   near the end of this file need a frost version. */
+html[data-theme="frost"] {
+  color-scheme: light;
+  --bg0: #d8e3ec;
+  --bg1: #eef4f8;
+  --glass: rgba(240, 247, 252, 0.42);
+  --glass-solid: #eef3f8;
+  --glass-2: rgba(210, 227, 238, 0.3);
+  --line: rgba(120, 150, 175, 0.2);
+  --line-strong: rgba(120, 150, 175, 0.4);
+  --text: #1f2d3a;
+  --muted: #5b6b7a;
+  --faint: #7e8d9b;
+  --accent: #2f7fb5;
+  --accent-2: #2aa39a;
+  --accent-3: #7b8fd4;
+  --accent-glow: rgba(47, 127, 181, 0.25);
+  --neon: linear-gradient(90deg, #2f7fb5, #2aa39a 50%, #7b8fd4);
+  --ok: #3a9a74;
+  --warn: #c98a2b;
+  --bad: #b4475a;
+  /* Running state and the "live" pill read as aurora-teal in this theme, not glacier blue. */
+  --c-running: #2aa39a;
+  --c-waiting-review: #7b8fd4;
+  --c-waiting-user: #c98a2b;
+  --c-blocked: #b4475a;
+  --c-landed: #3a9a74;
+  --c-done: #6b9a8c;
+  --glacier: #1d5f8c;
+  --aurora-green: #5fe0b0;
+  --aurora-violet: #8a7cf0;
+}
+
+/* ---------- theme: autumn (New England fall) ----------
+   Same mechanism as frost above: its own data-theme, not a variant of any other theme, so none
+   of zen's or frost's overrides below apply. Keeps the neon :root's backdrop-filter blur on
+   panels/header (cosy parchment-over-glass, not zen's flat paper), so only the variables and the
+   literal-colour overrides near the end of this file need an autumn version. */
+html[data-theme="autumn"] {
+  color-scheme: light;
+  --bg0: #fbd89a;
+  --bg1: #3d5f92;
+  --glass: rgba(253, 246, 234, 0.42);
+  --glass-solid: #f7ecd9;
+  --glass-2: rgba(240, 220, 190, 0.32);
+  --line: rgba(140, 95, 55, 0.18);
+  --line-strong: rgba(140, 95, 55, 0.3);
+  --text: #3a2618;
+  --muted: #7a5a42;
+  --faint: #9c8268;
+  --accent: #b8452f;
+  --accent-2: #d9772b;
+  --accent-3: #d6a83a;
+  --accent-glow: rgba(184, 69, 47, 0.22);
+  --neon: linear-gradient(90deg, #b8452f, #d9772b 50%, #d6a83a);
+  --ok: #6b7a3a;
+  --warn: #c99a2e;
+  --bad: #9e2f2a;
+  /* Running state and the "live" pill read as pumpkin in this theme, not moss green. */
+  --c-running: #d9772b;
+  --c-waiting-review: #8a5a7a;
+  --c-waiting-user: #c99a2e;
+  --c-blocked: #9e2f2a;
+  --c-landed: #6b7a3a;
+  --c-done: #8a7a5a;
+  --cranberry: #7a2e1f;
+}
+
+/* ---------- theme: rain (grey afternoon, warm lamp) ----------
+   Same mechanism as autumn: its own data-theme, literal-colour overrides near the end of this file. */
+html[data-theme="rain"] {
+  color-scheme: light;
+  --bg0: #b7c2cb;
+  --bg1: #5f6f7f;
+  --glass: rgba(236, 241, 245, 0.46);
+  --glass-solid: #e6ecf1;
+  --glass-2: rgba(210, 220, 229, 0.4);
+  --line: rgba(90, 110, 130, 0.18);
+  --line-strong: rgba(90, 110, 130, 0.3);
+  --text: #263340;
+  --muted: #4d5b69;
+  --faint: #7a8896;
+  --accent: #3f7fa8;
+  --accent-2: #d9a441;
+  --accent-3: #8aa9bf;
+  --accent-glow: rgba(63, 127, 168, 0.22);
+  --neon: linear-gradient(90deg, #3f7fa8, #7fa6c0 50%, #d9a441);
+  --ok: #5f8f72;
+  --warn: #d9a441;
+  --bad: #a8534a;
+  --c-running: #3f7fa8;
+  --c-waiting-review: #7a6f9e;
+  --c-waiting-user: #d9a441;
+  --c-blocked: #a8534a;
+  --c-landed: #5f8f72;
+  --c-done: #5f8f72;
+  --cranberry: #2d4a63;
 }
 
 * { box-sizing: border-box; }
@@ -99,7 +245,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .brand { grid-area: brand; display: flex; align-items: center; gap: 12px; min-width: 0; }
 .brand h1 {
-  margin: 0; font: 700 20px var(--mono); letter-spacing: 0.14em; text-transform: uppercase;
+  margin: 0; font: 700 20px var(--font-head); letter-spacing: 0.14em; text-transform: uppercase;
   background: linear-gradient(90deg, #ff5fd2, #9d6bff, #57b8ff, #ff5fd2) 0 0 / 300% 100%;
   -webkit-background-clip: text; background-clip: text; color: transparent;
   filter: drop-shadow(0 0 10px rgba(255, 95, 210, 0.35));
@@ -233,27 +379,24 @@ button { font: inherit; color: inherit; cursor: pointer; }
 [data-state="landed"] { --c: var(--c-landed); }
 [data-state="done"] { --c: var(--c-done); }
 
-/* ---------- layout ---------- */
+/* ---------- layout ----------
+   Wide screens (>=1400px): Your queue | Chat | Workstreams (about 25 / 45 / 30%). With the chat
+   closed or in overlay mode the two panels share the row instead. .main is display: contents so
+   its panels and the docked chat slot are all direct grid items of .layout. Below 1400px
+   everything stacks (the docked chat first, full width); two panel columns from 900px up. */
 .layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--chat-col, 0);
-  column-gap: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap);
+  align-items: start;
   padding: var(--gap) clamp(16px, 2vw, 40px) 48px;
   margin: 0 auto;
-  /* Lets .main's wide-screen column rules below respond to the space actually left for it
-     (e.g. once the chat drawer docks and claims a column) rather than just the viewport. */
-  container-type: inline-size;
 }
-/* Docked (pinned): the chat panel takes a column and the rest of the page reflows around it. */
-.layout.chat-docked { --chat-col: minmax(300px, 380px); column-gap: var(--gap); }
-@media (min-width: 1600px) {
-  .layout.chat-docked { --chat-col: minmax(360px, 480px); }
-}
-#chat-slot { display: none; grid-column: 2; min-width: 0; }
-/* Same height as the wide-screen .main grid (100vh minus the header + gap), so a docked chat
-   never makes the page taller than the panels and nothing scrolls. */
+.main { display: contents; }
+#chat-slot { display: none; min-width: 0; }
+/* Docked (pinned): the chat is a grid item between the two panels (see the media queries). */
 .layout.chat-docked #chat-slot {
-  display: flex; flex-direction: column; height: calc(100vh - 168px); max-height: calc(100vh - 168px); position: sticky; top: 118px;
+  display: flex; flex-direction: column; order: -1; height: min(74vh, 760px);
   border-radius: var(--radius); overflow: hidden; background: var(--glass-solid);
   border: 1px solid rgba(255, 95, 210, 0.3);
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.4), 0 0 36px rgba(255, 95, 210, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.05);
@@ -273,94 +416,24 @@ button { font: inherit; color: inherit; cursor: pointer; }
   animation: chat-overlay-in 0.35s var(--ease) both;
 }
 @keyframes chat-overlay-in { from { transform: translateX(100%); } to { transform: none; } }
-.main {
-  grid-column: 1; min-width: 0;
-  display: grid; gap: var(--gap);
-  grid-auto-flow: dense;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: start;
+@media (min-width: 900px) {
+  .layout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .layout.chat-docked #chat-slot { grid-column: 1 / -1; }
 }
-/* Panel order is user-controlled (drag on the panel head, or the Move menu in app.js),
-   persisted as workhub.panelOrder and applied here as .ord-N classes on each .panel so dense
-   auto-flow places them in that order instead of document order. data-size="tall" opts a panel
-   into a taller row-span wherever the user drops it. Named grid-template-areas can't express
-   "any panel, any slot"; inline style="order: N" is blocked by the style-src CSP (no
-   'unsafe-inline'), so a fixed set of order classes is used instead. */
-.ord-1 { order: 1; } .ord-2 { order: 2; } .ord-3 { order: 3; }
-.ord-4 { order: 4; } .ord-5 { order: 5; } .ord-6 { order: 6; }
-@media (min-width: 1020px) {
-  .main {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-  }
-  /* Spans 2 row-tracks wherever dense auto-flow lands it, rather than a column-specific
-     full-height span, so "tall" behaves the same no matter which panel has it or where the
-     user moves it. */
-  .main > .panel[data-size="tall"] { grid-row: span 2; }
-}
-
-/* ---------- wide-screen main grid (3/4 columns) ----------
-   Driven by @container queries on .layout (container-type: inline-size above) so the column
-   count tracks the space actually left for .main, not just the viewport: docking the chat
-   drawer reserves its own column inside .layout, so the undocked and docked thresholds differ.
-   Pane mode (body[data-pane]) is excluded everywhere — its own !important rules already force
-   a single full-window column and must stay untouched. */
-@container (min-width: 1800px) {
-  body:not([data-pane]) .layout:not(.chat-docked) .main {
-    /* First column holds Needs You / To-do text; a bare 2fr went down to ~300px at 1700.
-       minmax(0, Nfr) on the others: a plain fr has a min-content floor, and the Workstreams
-       cards' nowrap chip rows let that column steal most of Sketch's width. */
-    grid-template-columns: minmax(320px, 2fr) minmax(480px, 4fr) minmax(0, 3fr);
-    /* Fixed-height grid so panels scroll inside instead of growing the page: Needs You and
-       Activity/Lab size to content, To-do takes the rest; tall panels span 2 rows. */
-    /* fit-content caps: a scrolling panel has ~0 min-content height, so the long Activity/Lab
-       row stops at the cap and scrolls instead of squashing the To-do row. */
-    grid-template-rows: fit-content(35vh) minmax(0, 1fr) fit-content(45vh);
-    height: calc(100vh - 168px);
+@media (min-width: 1400px) {
+  /* Fixed-height row so each panel scrolls inside itself instead of growing the page. */
+  body:not([data-pane]) .layout {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    grid-template-rows: calc(100vh - 168px);
     align-items: stretch;
   }
-  /* Panels stretch to their grid row's height; a panel's own list/body scrolls internally
-     instead of growing the page. */
-  body:not([data-pane]) .layout:not(.chat-docked) .main > .panel { display: flex; flex-direction: column; min-height: 0; }
-  body:not([data-pane]) .layout:not(.chat-docked) .main > .panel > .panel-body { flex: 1; min-height: 0; overflow-y: auto; }
-  /* Default order only: the classic placement, Workstreams tall in the middle column and Sketch
-     taking the whole third column so drawings have room. A custom order uses plain spans. */
-  body:not([data-pane]) .layout:not(.chat-docked) .main.default-order > #workstreams { grid-column: 2; grid-row: 1 / span 2; }
-  body:not([data-pane]) .layout:not(.chat-docked) .main.default-order > #sketch { grid-column: 3; grid-row: 1 / span 3; }
-}
-@container (min-width: 2300px) {
-  body:not([data-pane]) .layout:not(.chat-docked) .main {
-    grid-template-columns: minmax(300px, 2fr) minmax(480px, 4fr) minmax(280px, 2fr) minmax(0, 3fr);
-    grid-template-rows: fit-content(45vh) minmax(0, 1fr);
-  }
-  body:not([data-pane]) .layout:not(.chat-docked) .main.default-order > #workstreams { grid-column: 2; grid-row: 1 / span 2; }
-  body:not([data-pane]) .layout:not(.chat-docked) .main.default-order > #sketch { grid-column: 4; grid-row: 1 / span 2; }
-}
-/* Docked chat reserves minmax(300,380) below 1600px and minmax(360,480) at/above it (see
-   .layout.chat-docked above), so the equivalent thresholds for .main are pushed out by roughly
-   that column's width plus the gap: 1600+380+16 and 2300+480+16, rounded. */
-@container (min-width: 2200px) {
-  body:not([data-pane]) .layout.chat-docked .main {
-    grid-template-columns: minmax(320px, 2fr) minmax(480px, 4fr) minmax(0, 3fr);
-    /* fit-content caps: a scrolling panel has ~0 min-content height, so the long Activity/Lab
-       row stops at the cap and scrolls instead of squashing the To-do row. */
-    grid-template-rows: fit-content(35vh) minmax(0, 1fr) fit-content(45vh);
-    height: calc(100vh - 168px);
-    align-items: stretch;
-  }
-  body:not([data-pane]) .layout.chat-docked .main > .panel { display: flex; flex-direction: column; min-height: 0; }
-  body:not([data-pane]) .layout.chat-docked .main > .panel > .panel-body { flex: 1; min-height: 0; overflow-y: auto; }
-  /* Default order only: the classic placement, Workstreams tall in the middle column and Sketch
-     taking the whole third column so drawings have room. A custom order uses plain spans. */
-  body:not([data-pane]) .layout.chat-docked .main.default-order > #workstreams { grid-column: 2; grid-row: 1 / span 2; }
-  body:not([data-pane]) .layout.chat-docked .main.default-order > #sketch { grid-column: 3; grid-row: 1 / span 3; }
-}
-@container (min-width: 2800px) {
-  body:not([data-pane]) .layout.chat-docked .main {
-    grid-template-columns: minmax(300px, 2fr) minmax(480px, 4fr) minmax(280px, 2fr) minmax(0, 3fr);
-    grid-template-rows: fit-content(45vh) minmax(0, 1fr);
-  }
-  body:not([data-pane]) .layout.chat-docked .main.default-order > #workstreams { grid-column: 2; grid-row: 1 / span 2; }
-  body:not([data-pane]) .layout.chat-docked .main.default-order > #sketch { grid-column: 4; grid-row: 1 / span 2; }
+  body:not([data-pane]) .layout.chat-docked { grid-template-columns: minmax(280px, 25fr) minmax(0, 45fr) minmax(300px, 30fr); }
+  body:not([data-pane]) .layout > .main > .panel { display: flex; flex-direction: column; min-height: 0; grid-row: 1; }
+  body:not([data-pane]) .layout > .main > .panel > .panel-body { flex: 1; min-height: 0; overflow-y: auto; }
+  body:not([data-pane]) .layout > .main > #queue { grid-column: 1; }
+  body:not([data-pane]) .layout > .main > #workstreams { grid-column: 2; }
+  body:not([data-pane]) .layout.chat-docked > .main > #workstreams { grid-column: 3; }
+  body:not([data-pane]) .layout.chat-docked #chat-slot { grid-column: 2; grid-row: 1; order: 0; height: auto; min-height: 0; }
 }
 
 .panel {
@@ -413,37 +486,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @property --mo { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
 .panel { background-image: radial-gradient(260px circle at var(--mx) var(--my), color-mix(in srgb, var(--accent-3) var(--mo), transparent), transparent 70%); }
 .panel:hover, .card:hover { --mo: 22%; }
-#needs.has-items { border-color: rgba(255, 180, 84, 0.4); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3), 0 0 24px rgba(255, 180, 84, 0.1); }
+#queue.has-items { border-color: rgba(255, 180, 84, 0.4); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3), 0 0 24px rgba(255, 180, 84, 0.1); }
 .panel-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
-/* ---------- drag-to-reorder (panel-head is the handle; see app.js) ---------- */
-.panel-head[draggable="true"] { cursor: grab; }
-.panel-head.dragging { cursor: grabbing; opacity: 0.6; }
-.panel[data-drop-edge] { position: relative; }
-.panel[data-drop-edge]::after {
-  content: ""; position: absolute; background: var(--accent); box-shadow: 0 0 10px var(--accent-glow);
-  z-index: 5; border-radius: 3px; pointer-events: none;
-}
-.panel[data-drop-edge="left"]::after { left: -10px; top: 10px; bottom: 10px; width: 4px; }
-.panel[data-drop-edge="right"]::after { right: -10px; top: 10px; bottom: 10px; width: 4px; }
-.panel[data-drop-edge="top"]::after { top: -10px; left: 10px; right: 10px; height: 4px; }
-.panel[data-drop-edge="bottom"]::after { bottom: -10px; left: 10px; right: 10px; height: 4px; }
-.panel-move { position: relative; }
-.move-menu {
-  position: absolute; top: calc(100% + 4px); right: 0; z-index: 25; min-width: 168px; padding: 6px;
-  border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: var(--glass-solid);
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45); display: flex; flex-direction: column; gap: 2px;
-}
-.move-menu button {
-  display: block; width: 100%; text-align: left; padding: 6px 10px; border-radius: 6px; border: 0;
-  background: transparent; color: var(--text); font-size: 13px;
-}
-.move-menu button:hover, .move-menu button:focus-visible { background: rgba(255, 95, 210, 0.14); color: var(--accent); }
-.move-menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
-/* Pane mode and pop-out windows never drag or show the move menu: a single full-window panel
-   has nothing to reorder against. */
-body[data-pane] .panel-head[draggable] { cursor: default; }
-body[data-pane] .move-btn, body[data-pane] .move-menu { display: none !important; }
-.panel-head h2 { display: flex; align-items: center; gap: 8px; margin: 0; font: 600 12.5px var(--mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
+.panel-head h2 { display: flex; align-items: center; gap: 8px; margin: 0; font: 600 12.5px var(--font-head); letter-spacing: 0.16em; text-transform: var(--head-transform); font-variant: var(--head-variant); color: var(--muted); }
 .panel-head h2::before { content: ""; width: 3px; height: 13px; border-radius: 2px; background: linear-gradient(180deg, var(--accent), var(--accent-3)); box-shadow: 0 0 8px var(--accent-glow); }
 .count {
   padding: 0 8px; border-radius: 999px; font-size: 12px; color: var(--muted);
@@ -473,19 +518,19 @@ body[data-pane] .tools .search,
 body[data-pane] .state-filters,
 body[data-pane] .pop-btn,
 body[data-pane] .popout-banner { display: none !important; }
-body[data-pane] .main { grid-template-columns: minmax(0, 1fr) !important; }
-body[data-pane] .main > .panel { display: none; }
-/* !important: a panel's own .ord-N (order) and data-size="tall" (grid-row span) rules would
+body[data-pane] .layout { grid-template-columns: minmax(0, 1fr) !important; }
+body[data-pane] .panel { display: none; }
+/* !important: a panel's own grid placement rules (e.g. grid-row: 1 in the wide layout) would
    otherwise leave the lone panel out of normal flow or short of full height. */
-body[data-pane] .main > .panel[data-pane-active] { display: block !important; grid-column: 1 / -1 !important; grid-row: auto !important; width: 100%; }
+body[data-pane] .panel[data-pane-active] { display: block !important; grid-column: 1 / -1 !important; grid-row: auto !important; width: 100%; }
 body[data-pane] #chat-slot { display: none !important; }
 /* The agent-watch pane fills the window edge-to-edge: the viewer below already draws its own
    header/footer chrome, so the panel card framing (border, padding) would only double it up. */
 body[data-pane^="agent:"] .layout { padding: 0; height: 100vh; }
-body[data-pane^="agent:"] .main { height: 100%; }
+body[data-pane^="agent:"] .main { display: block; height: 100%; }
 /* !important: the generic pane rule above forces display: block !important, which left the body
    (and the viewer inside it) at 1px tall. */
-body[data-pane^="agent:"] .main > .panel[data-pane-active] { height: 100%; padding: 0; border-radius: 0; border: 0; display: flex !important; flex-direction: column; }
+body[data-pane^="agent:"] .panel[data-pane-active] { height: 100%; padding: 0; border-radius: 0; border: 0; display: flex !important; flex-direction: column; }
 body[data-pane^="agent:"] #agent-watch-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 body[data-pane^="agent:"] #agent-watch-container { flex: 1; min-height: 0; }
 .dim-list { margin-top: 8px; }
@@ -578,7 +623,6 @@ button.chip:hover, a.chip:hover { color: var(--text); border-color: var(--accent
    Chat/Note chips (note-row) share one line instead of each taking a row. */
 .todo-body { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; }
 .todo-body > .todo-text, .todo-body > .todo-actions, .todo-body > .thread, .todo-body > .box-slot { grid-column: 1 / -1; }
-.todo-body > .todo-meta-row { grid-column: 1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
 .todo-body > .note-row { grid-column: 2; grid-row: 2; margin-top: 0; justify-self: end; }
 .todo-text { overflow-wrap: anywhere; }
 .todo-meta, .todo-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -622,15 +666,18 @@ button.chip:hover, a.chip:hover { color: var(--text); border-color: var(--accent
 .card[data-state="running"].enter { animation: enter 0.42s var(--ease) both; animation-delay: var(--enter-delay, 0s); }
 .card[data-state="done"], .card[data-state="landed"] { opacity: 0.85; }
 .card-toggle {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; gap: 4px 10px; align-items: center;
-  width: 100%; padding: 7px 10px 1px; background: none; border: 0; text-align: left;
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+  width: 100%; padding: 7px 10px; background: none; border: 0; text-align: left; cursor: pointer;
 }
+.card-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.card-toggle > * { flex: 0 0 auto; }
+.card-toggle > .card-title { flex: 0 1 auto; min-width: 0; max-width: 40%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+.card-toggle > .card-status { flex: 1 1 0; min-width: 0; }
 .card-toggle time { color: var(--faint); font-size: 11px; white-space: nowrap; }
 .card-id { font: 600 12px var(--mono); color: var(--c); }
 .card-title { font-weight: 600; overflow-wrap: anywhere; }
 .caret { color: var(--faint); transition: transform 0.25s var(--ease); display: inline-block; }
 .card.open .caret { transform: rotate(90deg); color: var(--accent); }
-.card-line2 { display: flex; align-items: center; gap: 8px; padding: 0 10px 6px; }
 .card-status {
   margin: 0; flex: 1 1 auto; min-width: 0; color: var(--muted); font-size: 13px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -638,7 +685,8 @@ button.chip:hover, a.chip:hover { color: var(--text); border-color: var(--accent
 /* Typed reveal when a card's status text changes (not on first render, see app.js typeReveal). */
 .card-status.type-in { animation: type-in 0.4s steps(20, end) both; }
 @keyframes type-in { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
-.card-line2 .pr-slot { flex: 0 0 auto; }
+.pr-slot:empty { display: none; }
+.pr-slot { align-self: flex-start; }
 .detail-wrap { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 0.3s var(--ease); }
 .card.open .detail-wrap { grid-template-rows: 1fr; }
 .detail { min-height: 0; overflow: hidden; }
@@ -646,7 +694,7 @@ button.chip:hover, a.chip:hover { color: var(--text); border-color: var(--accent
 .card:not(.open) .detail-inner { visibility: hidden; }
 
 /* ---------- live agent rows on a card ---------- */
-.card-agents { padding: 0 10px 8px; display: flex; flex-direction: column; gap: 3px; }
+.card-agents { padding: 0; display: flex; flex-direction: column; gap: 3px; }
 .card-agents:empty { display: none; }
 .agent-summary-btn {
   align-self: flex-start; font-size: 12px; color: var(--accent-3); background: none; border: 0; padding: 0;
@@ -703,6 +751,16 @@ button.chip:hover, a.chip:hover { color: var(--text); border-color: var(--accent
 .md strong { color: #fff; }
 .detail-links, .detail-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .detail-links:empty, .detail-buttons:empty { display: none; }
+.detail-images { display: flex; flex-wrap: wrap; gap: 10px; }
+.detail-images:empty { display: none; }
+.hub-figure { margin: 0; display: flex; flex-direction: column; gap: 4px; max-width: 100%; }
+.hub-figure figcaption { font-size: 11.5px; color: var(--muted); max-width: 260px; overflow-wrap: anywhere; }
+img.hub-img { max-height: 140px; max-width: 100%; border-radius: var(--radius-sm); border: 1px solid var(--line); cursor: zoom-in; display: block; }
+.sketch-content img.hub-img { max-height: none; margin: 4px 0; }
+/* Dark backdrop in every theme: the screenshot is the subject, not the page colors. */
+.lightbox { position: fixed; inset: 0; z-index: 10000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; background: rgba(0, 0, 0, 0.86); cursor: zoom-out; }
+.lightbox-img { max-width: 92vw; max-height: 88vh; object-fit: contain; border-radius: 6px; box-shadow: 0 8px 40px rgba(0, 0, 0, 0.6); background: #fff; }
+.lightbox-cap { max-width: 92vw; color: #e8e8f0; font-size: 13px; text-align: center; overflow-wrap: anywhere; }
 .detail h4 { margin: 0 0 6px; font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--faint); }
 .linked-todos .list { gap: 6px; }
 .cbtn {
@@ -737,14 +795,24 @@ button.chip:hover, a.chip:hover { color: var(--text); border-color: var(--accent
 .thread-entry[data-who="lead"] .thread-who { color: var(--accent-2); }
 .thread-entry[data-who="user"] .thread-who { color: var(--accent); }
 .thread-entry .thread-text { overflow-wrap: anywhere; color: #e2d8fa; font-size: 13px; }
+.thread-entry .thread-sentto { font-size: 11px; color: var(--accent-2); }
 .history-box h4 { margin: 10px 0 4px; }
 .history-list { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: rgba(9, 5, 20, 0.4); max-height: 240px; overflow-y: auto; }
 .history-entry { display: flex; flex-direction: column; gap: 2px; }
 .history-meta { display: flex; gap: 8px; align-items: baseline; font-size: 11px; color: var(--faint); }
 .history-kind { text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }
-.history-text { overflow-wrap: anywhere; color: #e2d8fa; font-size: 13px; }
+.history-entry[data-kind="dispatch"] .history-kind { color: var(--accent-3); }
+.history-entry[data-kind="resume"] .history-kind { color: var(--accent-2); }
+.history-entry[data-kind="steer"] .history-kind { color: var(--accent); }
+.history-entry[data-kind="report_up"] .history-kind { color: var(--warn); }
+.history-entry[data-kind="result"] .history-kind { color: var(--ok); }
+.history-text { overflow-wrap: anywhere; color: #e2d8fa; font-size: 13px; white-space: pre-wrap; }
+.history-more { align-self: flex-start; }
 .history-empty, .history-error { font-size: 12px; color: var(--faint); }
 .history-error { color: #e08a8a; }
+.textbox-toggle { font-size: 12px; color: var(--muted); }
+.textbox-toggle label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.textbox-toggle input[type="checkbox"] { accent-color: var(--accent); }
 .textbox { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: rgba(9, 5, 20, 0.55); }
 .textbox textarea {
   width: 100%; min-height: 48px; padding: 6px 8px; resize: vertical; font: inherit; color: var(--text);
@@ -779,9 +847,18 @@ button.chip:hover, a.chip:hover { color: var(--text); border-color: var(--accent
   background: transparent; color: var(--muted); transition: all 0.18s var(--ease);
 }
 .sketch-tab:hover { color: var(--text); border-color: var(--accent); }
+.sketch-tab-wrap { display: inline-flex; align-items: center; gap: 2px; }
+.sketch-tab-x {
+  padding: 0 4px; border: 0; background: transparent; color: var(--muted); font-size: 14px; line-height: 1;
+  opacity: 0.25; cursor: pointer; transition: opacity 0.18s var(--ease), color 0.18s var(--ease);
+}
+.sketch-tab-wrap:hover .sketch-tab-x, .sketch-tab-x:focus-visible { opacity: 1; }
+.sketch-tab-x:hover { color: var(--text); }
 .sketch-tab[aria-selected="true"] { color: var(--accent); border-color: var(--accent); background: rgba(255, 95, 210, 0.08); }
-.md table { border-collapse: collapse; width: 100%; margin: 0 0 8px; }
-.md th, .md td { border: 1px solid var(--line); padding: 4px 10px; text-align: left; }
+.md .table-wrap { overflow-x: auto; margin: 0 0 8px; max-width: 100%; }
+.md table { border-collapse: collapse; width: max-content; min-width: 100%; }
+.md th, .md td { border: 1px solid var(--line); padding: 4px 10px; text-align: left; overflow-wrap: normal; vertical-align: top; }
+.md td { min-width: 6em; max-width: 42ch; overflow-wrap: break-word; }
 .md th { color: var(--text); background: var(--glass-2); }
 .sketch-content svg { max-width: 100%; height: auto; display: block; }
 .sketch-content h1, .sketch-content h2, .sketch-content h3, .sketch-content h4 { margin: 10px 0 6px; color: var(--text); font-weight: 600; letter-spacing: 0; text-transform: none; }
@@ -816,7 +893,7 @@ kbd { font: 12px var(--mono); padding: 1px 6px; border-radius: 5px; border: 1px 
   background: linear-gradient(90deg, rgba(255, 95, 210, 0.08), rgba(157, 107, 255, 0.04) 50%, rgba(87, 184, 255, 0.06));
 }
 .chat-drawer-title {
-  display: flex; align-items: center; gap: 8px; font: 700 12.5px var(--mono); letter-spacing: 0.16em; text-transform: uppercase;
+  display: flex; align-items: center; gap: 8px; font: 700 12.5px var(--font-head); letter-spacing: 0.16em; text-transform: uppercase;
   background: var(--neon); -webkit-background-clip: text; background-clip: text; color: transparent;
 }
 .chat-drawer-title::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: dot-pulse 2.4s ease-in-out infinite; }
@@ -832,13 +909,6 @@ kbd { font: 12px var(--mono); padding: 1px 6px; border-radius: 5px; border: 1px 
 .chat-about-btn { color: var(--accent-2); }
 .chat-about-btn:hover { color: var(--accent); border-color: var(--accent); }
 
-/* ---------- token expired (stale PWA start_url / popout token) ---------- */
-.token-expired {
-  position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 24px;
-  background: var(--bg0); color: var(--text); text-align: center; font-size: 15px;
-}
-.token-expired p { margin: 0; max-width: 480px; }
-
 /* ---------- window-controls-overlay (installed PWA / app-mode window, no OS title bar) ---------- */
 @media (display-mode: window-controls-overlay) {
   .topbar {
@@ -851,11 +921,11 @@ kbd { font: 12px var(--mono); padding: 1px 6px; border-radius: 5px; border: 1px 
     -webkit-app-region: no-drag;
   }
   /* Pane mode has no topbar content to speak of; the panel's own head becomes the drag bar. */
-  body[data-pane] .main > .panel[data-pane-active] > .panel-head {
+  body[data-pane] .panel[data-pane-active] > .panel-head {
     -webkit-app-region: drag;
   }
-  body[data-pane] .main > .panel[data-pane-active] > .panel-head button,
-  body[data-pane] .main > .panel[data-pane-active] > .panel-head input {
+  body[data-pane] .panel[data-pane-active] > .panel-head button,
+  body[data-pane] .panel[data-pane-active] > .panel-head input {
     -webkit-app-region: no-drag;
   }
 }
@@ -884,8 +954,7 @@ kbd { font: 12px var(--mono); padding: 1px 6px; border-radius: 5px; border: 1px 
   .todo { padding: 11px 12px; }
   .todo .mark, .todo .check { width: 28px; height: 28px; }
   .todo input[type="checkbox"] { width: 22px; height: 22px; }
-  .card-toggle { grid-template-columns: minmax(0, 1fr) auto auto auto; padding-top: 12px; }
-  .card-toggle .card-id { grid-column: 1 / -1; }
+  .card-toggle { padding-top: 12px; padding-bottom: 12px; }
   .feed-item { grid-template-columns: auto minmax(0, 1fr); }
   .feed-item .feed-text { grid-column: 1 / -1; }
   .lab-grid { grid-template-columns: 1fr; gap: 2px; }
@@ -913,7 +982,9 @@ kbd { font: 12px var(--mono); padding: 1px 6px; border-radius: 5px; border: 1px 
 body[data-bg="canvas"] .topbar,
 body[data-bg="canvas"] .panel,
 body[data-bg="canvas"] .layout.chat-docked #chat-slot {
-  background: var(--glass-solid) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  /* background-color, not the shorthand: the shorthand also reset background-image, which hid the
+     zen paper texture, wood rail and Sketch branch (and neon's hover glow) */
+  background-color: var(--glass-solid) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
 }
 
 /* ---------- header settings popover (model / thinking / default) ---------- */
@@ -965,7 +1036,7 @@ body::after { will-change: auto; }
 @keyframes dot-pulse { 50% { opacity: 0.35; } }
 /* Text buttons in the header (Chat, Restart) size to their label; .icon-btn's fixed 34px
    width is for single glyphs (?, gear) and clipped "Chat". */
-#chat-toggle-btn, #restart-btn { width: auto; min-width: 34px; padding: 0 12px; }
+#chat-toggle-btn, #drawer-btn, #restart-btn { width: auto; min-width: 34px; padding: 0 12px; }
 
 /* ---------- HUD frame (2026-11-04): square panels framed by corner brackets ----------
    Replaces the rounded neon box: no border radius, no full border, the gradient ring off, and
@@ -1005,3 +1076,667 @@ body[data-pane] .panel-head::before { content: none; }
   background-position: 0 0, 100% 0, 0 100%, 100% 100%;
 }
 .panel:hover::after { opacity: 1; }
+
+/* ---------- zen theme: quiet surfaces (2026-11-06) ----------
+   Turns off the neon-specific effects that aren't expressed as variables: HUD corner brackets,
+   the scanline, the panel pointer-glow, and every hard-coded colour glow. Panels become shoji
+   screens instead: a plain frame with a thicker top rail, no blur (zen uses no backdrop-filter
+   at all), no ring, no brackets. */
+html[data-theme="zen"] body {
+  background:
+    radial-gradient(1100px 650px at 50% 112%, rgba(124, 138, 94, 0.08), transparent 60%),
+    linear-gradient(180deg, var(--bg1), var(--bg0));
+  background-attachment: fixed;
+}
+html[data-theme="zen"] body::before {
+  /* Tatami weave: a fine diagonal cross-hatch at very low alpha over the paper background. */
+  background:
+    repeating-linear-gradient(45deg, rgba(90, 64, 34, 0.035) 0 1px, transparent 1px 7px),
+    repeating-linear-gradient(-45deg, rgba(90, 64, 34, 0.025) 0 1px, transparent 1px 7px);
+  -webkit-mask-image: none; mask-image: none;
+}
+html[data-theme="zen"] body::after {
+  /* Faint static ink-wash branch, bottom-right corner only. body::after's own animation is
+     already disabled globally by the 2026-11-04 perf fix, so this stays still. */
+  inset: 0;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='320'%3E%3Cg stroke='%232a241e' stroke-width='3' fill='none' opacity='0.07' stroke-linecap='round'%3E%3Cpath d='M310 10 C 270 60 240 110 180 150 C 130 184 100 210 60 300'/%3E%3Cpath d='M250 65 C 225 85 205 95 185 108'/%3E%3Cpath d='M205 125 C 182 142 160 148 138 163'/%3E%3Cpath d='M150 165 C 128 178 112 184 92 200'/%3E%3C/g%3E%3C/svg%3E") no-repeat 100% 100% / 320px 320px;
+}
+html[data-theme="zen"] .scan, html[data-theme="zen"] .topbar::after { display: none; }
+html[data-theme="zen"] .logo { animation: none; background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: none; }
+html[data-theme="zen"] .topbar,
+html[data-theme="zen"] .panel,
+html[data-theme="zen"] .layout.chat-docked #chat-slot,
+html[data-theme="zen"] .layout.chat-overlay #chat-slot {
+  /* background-color, not the shorthand: the shorthand also reset background-image, which hid the
+     zen paper texture, wood rail and Sketch branch (and neon's hover glow) */
+  background-color: var(--glass-solid) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+html[data-theme="zen"] .panel {
+  border-radius: var(--radius); border: 1px solid var(--line-strong); border-top-width: 4px;
+  box-shadow: 0 1px 4px rgba(60, 40, 20, 0.1);
+}
+html[data-theme="zen"] .panel::before,
+html[data-theme="zen"] .panel::after,
+html[data-theme="zen"] .panel-head::before {
+  content: none;
+}
+html[data-theme="zen"] .panel:hover { box-shadow: 0 2px 8px rgba(60, 40, 20, 0.14); }
+html[data-theme="zen"] .panel:hover,
+html[data-theme="zen"] .card:hover {
+  --mo: 0%;
+}
+html[data-theme="zen"] .card[data-state="running"]:not(.enter) {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--c-running) 40%, transparent);
+}
+html[data-theme="zen"] .pill.has-items { box-shadow: none; border-color: var(--c-waiting-user); }
+html[data-theme="zen"] .fchip[aria-pressed="true"] { box-shadow: none; }
+html[data-theme="zen"] .chat-drawer-head { background: linear-gradient(90deg, rgba(217, 138, 160, 0.14), rgba(124, 138, 94, 0.08)); }
+html[data-theme="zen"] .chat-drawer-title::before { box-shadow: none; }
+html[data-theme="zen"] ::-webkit-scrollbar-thumb { background: var(--line-strong); }
+html[data-theme="zen"] ::-webkit-scrollbar-thumb:hover { background: var(--accent-3); }
+
+/* ---------- zen: surfaces and text that the neon rules hard-code ----------
+   These neon rules use literal dark rgba backgrounds and pale lavender text instead of the theme
+   variables; on washi beige they render as dark slabs and unreadable text. */
+html[data-theme="zen"] .search,
+html[data-theme="zen"] .settings-field select { background: #fffdf8; border-color: var(--line-strong); }
+html[data-theme="zen"] .search:focus-within { box-shadow: 0 0 0 3px var(--accent-glow); }
+html[data-theme="zen"] .todo,
+html[data-theme="zen"] .thread,
+html[data-theme="zen"] .history-list,
+html[data-theme="zen"] .textbox { background: #fdf9f1; }
+html[data-theme="zen"] .textbox textarea { background: #fffdf8; border-color: var(--line-strong); color: var(--text); }
+html[data-theme="zen"] .textbox textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-glow); }
+html[data-theme="zen"] .todo-check,
+html[data-theme="zen"] .todo input[type="checkbox"] { background: #fffdf8; }
+html[data-theme="zen"] .card {
+  background-image: radial-gradient(260px circle at var(--mx) var(--my), color-mix(in srgb, var(--accent) var(--mo), transparent), transparent 70%), linear-gradient(135deg, #fffcf6, #f6efe2);
+  box-shadow: 0 1px 2px rgba(90, 64, 34, 0.08);
+}
+html[data-theme="zen"] .md,
+html[data-theme="zen"] .thread-entry .thread-text,
+html[data-theme="zen"] .history-text,
+html[data-theme="zen"] .feed-text { color: var(--text); }
+html[data-theme="zen"] .history-error { color: var(--bad); }
+html[data-theme="zen"] .card-status,
+html[data-theme="zen"] .agent-row { color: var(--muted); }
+html[data-theme="zen"] a { color: #9a4e63; }
+html[data-theme="zen"] .brand h1 { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: #3a2e22; filter: none; font-family: var(--font-head); letter-spacing: 0.2em; }
+html[data-theme="zen"] .logo { background: radial-gradient(circle at 50% 50%, #e8a5b6 0 35%, #c97690 36% 55%, #8a6a42 56%); box-shadow: none; }
+
+/* ---------- zen polish ---------- */
+/* 1. shoji paper: a faint static fibre texture on panels (one SVG noise tile, no animation) */
+html[data-theme="zen"] .panel { background-color: #fbf6ec; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9 0.06' numOctaves='2' seed='7'/%3E%3CfeColorMatrix values='0 0 0 0 0.42  0 0 0 0 0.31  0 0 0 0 0.18  0 0 0 0.055 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)'/%3E%3C/svg%3E"); background-size: 220px 220px; }
+/* 2. calmer card edges: thinner, muted state stripe */
+html[data-theme="zen"] .card { border-left-width: 2px; border-left-color: color-mix(in srgb, var(--c, var(--line-strong)) 65%, #fbf6ec); }
+html[data-theme="zen"] .card:hover { border-left-color: var(--c); }
+/* 3. fewer pills: near-square, borderless chips; counts become plain numbers */
+html[data-theme="zen"] .chip, html[data-theme="zen"] .fchip, html[data-theme="zen"] .pill, html[data-theme="zen"] .ghost-btn { border-radius: 3px; }
+html[data-theme="zen"] .chip, html[data-theme="zen"] .fchip { border-color: transparent; background: rgba(107, 79, 45, 0.07); box-shadow: none; }
+html[data-theme="zen"] .count { border: 0; background: transparent; color: var(--muted); padding: 0 2px; }
+html[data-theme="zen"] .pill.has-items { box-shadow: none; }
+/* 4. header Chat toggle: wood, not blossom; pink stays for real alerts */
+html[data-theme="zen"] #chat-toggle-btn[aria-pressed="true"] { color: #6b4f2d; border-color: #8a6a42; background: rgba(138, 106, 66, 0.1); }
+/* 5. an ink-wash branch in the Sketch panel's empty corner */
+html[data-theme="zen"] #sketch { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='260' viewBox='0 0 360 260'%3E%3Cg fill='none' stroke='%233a2e22' stroke-linecap='round' opacity='0.16'%3E%3Cpath d='M360 18 C300 30 250 60 205 98 C170 128 150 150 112 168' stroke-width='5'/%3E%3Cpath d='M262 54 C250 80 252 104 266 126' stroke-width='2.5'/%3E%3Cpath d='M205 98 C196 74 180 60 158 54' stroke-width='2.5'/%3E%3Cpath d='M150 150 C140 176 142 198 156 220' stroke-width='2'/%3E%3C/g%3E%3Cg fill='%23d98aa0' opacity='0.35'%3E%3Ccircle cx='266' cy='126' r='5'/%3E%3Ccircle cx='158' cy='54' r='4.5'/%3E%3Ccircle cx='156' cy='220' r='4'/%3E%3Ccircle cx='112' cy='168' r='5'/%3E%3Ccircle cx='230' cy='78' r='3.5'/%3E%3Ccircle cx='300' cy='40' r='4'/%3E%3Ccircle cx='186' cy='120' r='3'/%3E%3C/g%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9 0.06' numOctaves='2' seed='7'/%3E%3CfeColorMatrix values='0 0 0 0 0.42  0 0 0 0 0.31  0 0 0 0 0.18  0 0 0 0.055 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)'/%3E%3C/svg%3E"); background-repeat: no-repeat, repeat; background-position: right -20px bottom 10px, 0 0; background-size: 360px 260px, 220px 220px; }
+html[data-theme="zen"] .fchip[aria-pressed="true"] { background: color-mix(in srgb, var(--c) 18%, #fbf6ec); color: var(--text); box-shadow: none; }
+html[data-theme="zen"] .fchip::before { box-shadow: none; }
+/* zen: petals drift in front of the panels (click-through). Safe for perf because zen panels use no
+   backdrop-filter; neon keeps its backdrop behind, where a moving layer would force re-blurs. Below the
+   header, popovers, chat drawer and toasts so it never covers controls. */
+html[data-theme="zen"] #bg-canvas { z-index: 15; opacity: 0.85; }
+
+/* ---------- zen: more wood ----------
+   A real cherry branch (bark-brown limb, twigs, blossoms and buds) growing in from the bottom-left,
+   in front of the board like the petals (click-through, under menus and the drawer), plus a hinoki
+   wood-grain rail under the header and on each panel's top edge. All static images. */
+html[data-theme="zen"] .zen-branch {
+  /* the branch hangs across the empty middle of the header (between the brand/filter chips and the
+     Needs you / usage / filter controls), so it never covers board content */
+  position: absolute; top: -2px; left: calc(50% - 490px); width: 640px; height: 96px; z-index: 0; pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='640' height='96' viewBox='0 0 640 96'%3E%3Cpath d='M650 -6 C 600 14 560 24 500 30 C 430 38 380 34 320 46' fill='none' stroke='%234a3424' stroke-width='10' stroke-linecap='round' stroke-linejoin='round' opacity='1'/%3E%3Cpath d='M320 46 C 260 58 210 52 150 62 C 110 68 80 66 40 72' fill='none' stroke='%234a3424' stroke-width='6' stroke-linecap='round' stroke-linejoin='round' opacity='1'/%3E%3Cpath d='M40 72 C 25 74 12 72 0 70' fill='none' stroke='%234a3424' stroke-width='3' stroke-linecap='round' stroke-linejoin='round' opacity='1'/%3E%3Cpath d='M600 10 C 560 22 520 26 470 32' fill='none' stroke='%236b4c34' stroke-width='3' stroke-linecap='round' stroke-linejoin='round' opacity='0.55'/%3E%3Cpath d='M520 28 C 530 48 528 62 516 78' fill='none' stroke='%234a3424' stroke-width='3' stroke-linecap='round' stroke-linejoin='round' opacity='1'/%3E%3Cpath d='M430 37 C 420 54 424 68 434 82' fill='none' stroke='%234a3424' stroke-width='3' stroke-linecap='round' stroke-linejoin='round' opacity='1'/%3E%3Cpath d='M360 40 C 352 22 340 12 322 6' fill='none' stroke='%234a3424' stroke-width='3' stroke-linecap='round' stroke-linejoin='round' opacity='1'/%3E%3Cpath d='M250 55 C 262 70 262 80 254 90' fill='none' stroke='%234a3424' stroke-width='3' stroke-linecap='round' stroke-linejoin='round' opacity='1'/%3E%3Cpath d='M180 60 C 170 44 158 36 140 32' fill='none' stroke='%234a3424' stroke-width='3' stroke-linecap='round' stroke-linejoin='round' opacity='1'/%3E%3Cpath d='M100 66 C 108 80 106 88 98 94' fill='none' stroke='%234a3424' stroke-width='3' stroke-linecap='round' stroke-linejoin='round' opacity='1'/%3E%3Cellipse cx='518.9' cy='82.8' rx='5.0' ry='3.8' transform='rotate(149 518.9 82.8)' fill='%23f2c4cf'/%3E%3Cellipse cx='512.3' cy='82.2' rx='5.0' ry='3.8' transform='rotate(221 512.3 82.2)' fill='%23f2c4cf'/%3E%3Cellipse cx='510.9' cy='75.8' rx='5.0' ry='3.8' transform='rotate(293 510.9 75.8)' fill='%23f2c4cf'/%3E%3Cellipse cx='516.5' cy='72.4' rx='5.0' ry='3.8' transform='rotate(365 516.5 72.4)' fill='%23f2c4cf'/%3E%3Cellipse cx='521.4' cy='76.7' rx='5.0' ry='3.8' transform='rotate(437 521.4 76.7)' fill='%23f2c4cf'/%3E%3Ccircle cx='516' cy='78' r='2.5' fill='%23c97690'/%3E%3Cellipse cx='437.4' cy='85.6' rx='4.4' ry='3.4' transform='rotate(137 437.4 85.6)' fill='%23f2c4cf'/%3E%3Cellipse cx='431.6' cy='86.3' rx='4.4' ry='3.4' transform='rotate(209 431.6 86.3)' fill='%23f2c4cf'/%3E%3Cellipse cx='429.1' cy='81.1' rx='4.4' ry='3.4' transform='rotate(281 429.1 81.1)' fill='%23f2c4cf'/%3E%3Cellipse cx='433.4' cy='77.1' rx='4.4' ry='3.4' transform='rotate(353 433.4 77.1)' fill='%23f2c4cf'/%3E%3Cellipse cx='438.5' cy='79.9' rx='4.4' ry='3.4' transform='rotate(425 438.5 79.9)' fill='%23f2c4cf'/%3E%3Ccircle cx='434' cy='82' r='2.2' fill='%23c97690'/%3E%3Cellipse cx='326.1' cy='8.8' rx='4.4' ry='3.4' transform='rotate(124 326.1 8.8)' fill='%23f2c4cf'/%3E%3Cellipse cx='320.6' cy='10.8' rx='4.4' ry='3.4' transform='rotate(196 320.6 10.8)' fill='%23f2c4cf'/%3E%3Cellipse cx='317.0' cy='6.2' rx='4.4' ry='3.4' transform='rotate(268 317.0 6.2)' fill='%23f2c4cf'/%3E%3Cellipse cx='320.3' cy='1.3' rx='4.4' ry='3.4' transform='rotate(340 320.3 1.3)' fill='%23f2c4cf'/%3E%3Cellipse cx='325.9' cy='2.9' rx='4.4' ry='3.4' transform='rotate(412 325.9 2.9)' fill='%23f2c4cf'/%3E%3Ccircle cx='322' cy='6' r='2.2' fill='%23c97690'/%3E%3Cellipse cx='258.2' cy='91.3' rx='3.9' ry='2.9' transform='rotate(107 258.2 91.3)' fill='%23f2c4cf'/%3E%3Cellipse cx='254.1' cy='94.3' rx='3.9' ry='2.9' transform='rotate(179 254.1 94.3)' fill='%23f2c4cf'/%3E%3Cellipse cx='249.9' cy='91.4' rx='3.9' ry='2.9' transform='rotate(251 249.9 91.4)' fill='%23f2c4cf'/%3E%3Cellipse cx='251.4' cy='86.5' rx='3.9' ry='2.9' transform='rotate(323 251.4 86.5)' fill='%23f2c4cf'/%3E%3Cellipse cx='256.5' cy='86.4' rx='3.9' ry='2.9' transform='rotate(395 256.5 86.4)' fill='%23f2c4cf'/%3E%3Ccircle cx='254' cy='90' r='2.0' fill='%23c97690'/%3E%3Cellipse cx='144.6' cy='33.9' rx='4.4' ry='3.4' transform='rotate(113 144.6 33.9)' fill='%23f2c4cf'/%3E%3Cellipse cx='139.6' cy='36.9' rx='4.4' ry='3.4' transform='rotate(185 139.6 36.9)' fill='%23f2c4cf'/%3E%3Cellipse cx='135.2' cy='33.1' rx='4.4' ry='3.4' transform='rotate(257 135.2 33.1)' fill='%23f2c4cf'/%3E%3Cellipse cx='137.4' cy='27.7' rx='4.4' ry='3.4' transform='rotate(329 137.4 27.7)' fill='%23f2c4cf'/%3E%3Cellipse cx='143.3' cy='28.3' rx='4.4' ry='3.4' transform='rotate(401 143.3 28.3)' fill='%23f2c4cf'/%3E%3Ccircle cx='140' cy='32' r='2.2' fill='%23c97690'/%3E%3Cellipse cx='101.7' cy='94.0' rx='3.3' ry='2.5' transform='rotate(90 101.7 94.0)' fill='%23f2c4cf'/%3E%3Cellipse cx='99.1' cy='97.5' rx='3.3' ry='2.5' transform='rotate(162 99.1 97.5)' fill='%23f2c4cf'/%3E%3Cellipse cx='95.0' cy='96.2' rx='3.3' ry='2.5' transform='rotate(234 95.0 96.2)' fill='%23f2c4cf'/%3E%3Cellipse cx='95.0' cy='91.8' rx='3.3' ry='2.5' transform='rotate(306 95.0 91.8)' fill='%23f2c4cf'/%3E%3Cellipse cx='99.1' cy='90.5' rx='3.3' ry='2.5' transform='rotate(378 99.1 90.5)' fill='%23f2c4cf'/%3E%3Ccircle cx='98' cy='94' r='1.7' fill='%23c97690'/%3E%3Cellipse cx='563.2' cy='27.0' rx='3.9' ry='2.9' transform='rotate(133 563.2 27.0)' fill='%23f2c4cf'/%3E%3Cellipse cx='558.2' cy='27.9' rx='3.9' ry='2.9' transform='rotate(205 558.2 27.9)' fill='%23f2c4cf'/%3E%3Cellipse cx='555.7' cy='23.5' rx='3.9' ry='2.9' transform='rotate(277 555.7 23.5)' fill='%23f2c4cf'/%3E%3Cellipse cx='559.2' cy='19.7' rx='3.9' ry='2.9' transform='rotate(349 559.2 19.7)' fill='%23f2c4cf'/%3E%3Cellipse cx='563.8' cy='21.9' rx='3.9' ry='2.9' transform='rotate(421 563.8 21.9)' fill='%23f2c4cf'/%3E%3Ccircle cx='560' cy='24' r='2.0' fill='%23c97690'/%3E%3Cellipse cx='381.6' cy='39.3' rx='3.3' ry='2.5' transform='rotate(154 381.6 39.3)' fill='%23f2c4cf'/%3E%3Cellipse cx='377.3' cy='38.6' rx='3.3' ry='2.5' transform='rotate(226 377.3 38.6)' fill='%23f2c4cf'/%3E%3Cellipse cx='376.7' cy='34.3' rx='3.3' ry='2.5' transform='rotate(298 376.7 34.3)' fill='%23f2c4cf'/%3E%3Cellipse cx='380.6' cy='32.3' rx='3.3' ry='2.5' transform='rotate(370 380.6 32.3)' fill='%23f2c4cf'/%3E%3Cellipse cx='383.7' cy='35.5' rx='3.3' ry='2.5' transform='rotate(442 383.7 35.5)' fill='%23f2c4cf'/%3E%3Ccircle cx='380' cy='36' r='1.7' fill='%23c97690'/%3E%3Cellipse cx='292.2' cy='53.7' rx='3.9' ry='2.9' transform='rotate(149 292.2 53.7)' fill='%23f2c4cf'/%3E%3Cellipse cx='287.2' cy='53.3' rx='3.9' ry='2.9' transform='rotate(221 287.2 53.3)' fill='%23f2c4cf'/%3E%3Cellipse cx='286.0' cy='48.3' rx='3.9' ry='2.9' transform='rotate(293 286.0 48.3)' fill='%23f2c4cf'/%3E%3Cellipse cx='290.4' cy='45.7' rx='3.9' ry='2.9' transform='rotate(365 290.4 45.7)' fill='%23f2c4cf'/%3E%3Cellipse cx='294.2' cy='49.0' rx='3.9' ry='2.9' transform='rotate(437 294.2 49.0)' fill='%23f2c4cf'/%3E%3Ccircle cx='290' cy='50' r='2.0' fill='%23c97690'/%3E%3Cellipse cx='203.7' cy='58.6' rx='3.3' ry='2.5' transform='rotate(100 203.7 58.6)' fill='%23f2c4cf'/%3E%3Cellipse cx='200.5' cy='61.7' rx='3.3' ry='2.5' transform='rotate(172 200.5 61.7)' fill='%23f2c4cf'/%3E%3Cellipse cx='196.7' cy='59.6' rx='3.3' ry='2.5' transform='rotate(244 196.7 59.6)' fill='%23f2c4cf'/%3E%3Cellipse cx='197.4' cy='55.3' rx='3.3' ry='2.5' transform='rotate(316 197.4 55.3)' fill='%23f2c4cf'/%3E%3Cellipse cx='201.7' cy='54.7' rx='3.3' ry='2.5' transform='rotate(388 201.7 54.7)' fill='%23f2c4cf'/%3E%3Ccircle cx='200' cy='58' r='1.7' fill='%23c97690'/%3E%3Cellipse cx='62.8' cy='72.5' rx='3.3' ry='2.5' transform='rotate(132 62.8 72.5)' fill='%23f2c4cf'/%3E%3Cellipse cx='58.5' cy='73.4' rx='3.3' ry='2.5' transform='rotate(204 58.5 73.4)' fill='%23f2c4cf'/%3E%3Cellipse cx='56.3' cy='69.6' rx='3.3' ry='2.5' transform='rotate(276 56.3 69.6)' fill='%23f2c4cf'/%3E%3Cellipse cx='59.2' cy='66.4' rx='3.3' ry='2.5' transform='rotate(348 59.2 66.4)' fill='%23f2c4cf'/%3E%3Cellipse cx='63.2' cy='68.1' rx='3.3' ry='2.5' transform='rotate(420 63.2 68.1)' fill='%23f2c4cf'/%3E%3Ccircle cx='60' cy='70' r='1.7' fill='%23c97690'/%3E%3Cellipse cx='471.3' cy='36.5' rx='3.3' ry='2.5' transform='rotate(160 471.3 36.5)' fill='%23f2c4cf'/%3E%3Cellipse cx='467.1' cy='35.3' rx='3.3' ry='2.5' transform='rotate(232 467.1 35.3)' fill='%23f2c4cf'/%3E%3Cellipse cx='466.9' cy='30.9' rx='3.3' ry='2.5' transform='rotate(304 466.9 30.9)' fill='%23f2c4cf'/%3E%3Cellipse cx='471.0' cy='29.4' rx='3.3' ry='2.5' transform='rotate(376 471.0 29.4)' fill='%23f2c4cf'/%3E%3Cellipse cx='473.7' cy='32.9' rx='3.3' ry='2.5' transform='rotate(448 473.7 32.9)' fill='%23f2c4cf'/%3E%3Ccircle cx='470' cy='33' r='1.7' fill='%23c97690'/%3E%3Ccircle cx='526' cy='62' r='3' fill='%23d98aa0'/%3E%3Ccircle cx='426' cy='66' r='3' fill='%23d98aa0'/%3E%3Ccircle cx='340' cy='16' r='3' fill='%23d98aa0'/%3E%3Ccircle cx='262' cy='78' r='3' fill='%23d98aa0'/%3E%3Ccircle cx='156' cy='40' r='3' fill='%23d98aa0'/%3E%3Ccircle cx='106' cy='82' r='3' fill='%23d98aa0'/%3E%3C/svg%3E") no-repeat 0 0 / 640px 96px;
+}
+@media (max-width: 1900px) { html[data-theme="zen"] .zen-branch { display: none; } }
+html:not([data-theme="zen"]) .zen-branch { display: none; }
+html[data-theme="zen"] .topbar { border-bottom: 0; box-shadow: 0 6px 18px rgba(90, 64, 34, 0.12); }
+html[data-theme="zen"] .topbar::before {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -7px; height: 7px; pointer-events: none;
+  background: repeating-linear-gradient(90deg, #b88d5f 0 9px, #a2764a 9px 10px, #c49c6d 10px 23px, #96693f 23px 24px, #b98b5b 24px 37px, #a87c4e 37px 39px, #c09466 39px 52px, #8f6339 52px 53px, #b4875a 53px 67px) repeat-x 0 0 / 400px 7px; box-shadow: 0 2px 4px rgba(58, 46, 34, 0.25);
+}
+html[data-theme="zen"] .panel { background-image: repeating-linear-gradient(90deg, #b88d5f 0 9px, #a2764a 9px 10px, #c49c6d 10px 23px, #96693f 23px 24px, #b98b5b 24px 37px, #a87c4e 37px 39px, #c09466 39px 52px, #8f6339 52px 53px, #b4875a 53px 67px), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9 0.06' numOctaves='2' seed='7'/%3E%3CfeColorMatrix values='0 0 0 0 0.42  0 0 0 0 0.31  0 0 0 0 0.18  0 0 0 0.055 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)'/%3E%3C/svg%3E"); background-repeat: repeat-x, repeat; background-position: 0 0, 0 0; background-size: 400px 6px, 220px 220px; }
+html[data-theme="zen"] #sketch { background-image: repeating-linear-gradient(90deg, #b88d5f 0 9px, #a2764a 9px 10px, #c49c6d 10px 23px, #96693f 23px 24px, #b98b5b 24px 37px, #a87c4e 37px 39px, #c09466 39px 52px, #8f6339 52px 53px, #b4875a 53px 67px), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='260' viewBox='0 0 360 260'%3E%3Cg fill='none' stroke='%233a2e22' stroke-linecap='round' opacity='0.16'%3E%3Cpath d='M360 18 C300 30 250 60 205 98 C170 128 150 150 112 168' stroke-width='5'/%3E%3Cpath d='M262 54 C250 80 252 104 266 126' stroke-width='2.5'/%3E%3Cpath d='M205 98 C196 74 180 60 158 54' stroke-width='2.5'/%3E%3Cpath d='M150 150 C140 176 142 198 156 220' stroke-width='2'/%3E%3C/g%3E%3Cg fill='%23d98aa0' opacity='0.35'%3E%3Ccircle cx='266' cy='126' r='5'/%3E%3Ccircle cx='158' cy='54' r='4.5'/%3E%3Ccircle cx='156' cy='220' r='4'/%3E%3Ccircle cx='112' cy='168' r='5'/%3E%3Ccircle cx='230' cy='78' r='3.5'/%3E%3Ccircle cx='300' cy='40' r='4'/%3E%3Ccircle cx='186' cy='120' r='3'/%3E%3C/g%3E%3C/svg%3E"), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9 0.06' numOctaves='2' seed='7'/%3E%3CfeColorMatrix values='0 0 0 0 0.42  0 0 0 0 0.31  0 0 0 0 0.18  0 0 0 0.055 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)'/%3E%3C/svg%3E"); background-repeat: repeat-x, no-repeat, repeat; background-position: 0 0, right -20px bottom 10px, 0 0; background-size: 400px 6px, 360px 260px, 220px 220px; }
+html[data-theme="zen"] .topbar::before { background-size: auto; background-repeat: repeat; box-shadow: inset 0 1px 0 rgba(255, 240, 215, 0.35), 0 2px 4px rgba(58, 46, 34, 0.25); }
+html[data-theme="zen"] .md strong { color: var(--text); background: none; text-shadow: none; }
+
+/* ---------- washi: zen with painted assets: a sumi-e branch and real washi paper,
+   served from /zen/. Same palette and rules as zen; the theme picker sets data-theme="zen" plus the
+   class "washi" on <html>. ---------- */
+html.washi[data-theme="zen"] .panel { background-image: repeating-linear-gradient(90deg, #b88d5f 0 9px, #a2764a 9px 10px, #c49c6d 10px 23px, #96693f 23px 24px, #b98b5b 24px 37px, #a87c4e 37px 39px, #c09466 39px 52px, #8f6339 52px 53px, #b4875a 53px 67px), url("/zen/washi.webp"); background-repeat: repeat-x, repeat; background-position: 0 0, 0 0; background-size: 400px 6px, 512px 512px; }
+html.washi[data-theme="zen"] #sketch { background-image: repeating-linear-gradient(90deg, #b88d5f 0 9px, #a2764a 9px 10px, #c49c6d 10px 23px, #96693f 23px 24px, #b98b5b 24px 37px, #a87c4e 37px 39px, #c09466 39px 52px, #8f6339 52px 53px, #b4875a 53px 67px), url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='260' viewBox='0 0 360 260'%3E%3Cg fill='none' stroke='%233a2e22' stroke-linecap='round' opacity='0.16'%3E%3Cpath d='M360 18 C300 30 250 60 205 98 C170 128 150 150 112 168' stroke-width='5'/%3E%3Cpath d='M262 54 C250 80 252 104 266 126' stroke-width='2.5'/%3E%3Cpath d='M205 98 C196 74 180 60 158 54' stroke-width='2.5'/%3E%3Cpath d='M150 150 C140 176 142 198 156 220' stroke-width='2'/%3E%3C/g%3E%3Cg fill='%23d98aa0' opacity='0.35'%3E%3Ccircle cx='266' cy='126' r='5'/%3E%3Ccircle cx='158' cy='54' r='4.5'/%3E%3Ccircle cx='156' cy='220' r='4'/%3E%3Ccircle cx='112' cy='168' r='5'/%3E%3Ccircle cx='230' cy='78' r='3.5'/%3E%3Ccircle cx='300' cy='40' r='4'/%3E%3Ccircle cx='186' cy='120' r='3'/%3E%3C/g%3E%3C/svg%3E"), url("/zen/washi.webp"); background-repeat: repeat-x, no-repeat, repeat; background-position: 0 0, right -20px bottom 10px, 0 0; background-size: 400px 6px, 360px 260px, 512px 512px; }
+html.washi[data-theme="zen"] .zen-branch {
+  top: -18px; left: calc(50% - 560px); width: 700px; height: 225px; z-index: 0;
+  background: url("/zen/branch.webp") no-repeat 0 0 / 700px 225px;
+}
+@media (max-width: 1900px) { html.washi[data-theme="zen"] .zen-branch { display: block; left: auto; right: 640px; width: 420px; height: 135px; background-size: 420px 135px; top: -8px; opacity: 0.9; } }
+@media (max-width: 1400px) { html.washi[data-theme="zen"] .zen-branch { display: none; } }
+html.washi[data-theme="zen"] body { background: url("/zen/washi.webp") repeat 0 0 / 512px 512px, var(--bg1); }
+html.washi[data-theme="zen"] .topbar { background-image: url("/zen/washi.webp"); background-size: 512px 512px; }
+
+/* ---------- frost: quiet surfaces ----------
+   Nordic frost: a cold-twilight sky (dark at the top, pale ice at the horizon), a STATIC layered
+   fjord silhouette drawn once as an inline-SVG data-URI on the re-purposed body::before (fixed,
+   z-index -1, so it sits under every panel), and a STATIC soft aurora band on the re-purposed
+   body::after (same layer, same z-index, above #bg-canvas's snow which sits at z-index -3).
+   Frosted-glass panels/cards (still blurred, via the neon :root rules above) read as ice over
+   that scenery. Covers every literal dark-rgba surface the neon rules hard-code, same set zen
+   covers below. */
+html[data-theme="frost"] body {
+  background: linear-gradient(180deg, #20344a 0%, #3b5a78 38%, #dde8f0 78%);
+  background-attachment: fixed;
+}
+html[data-theme="frost"] body::before, html[data-theme="frost"] body::after { display: none; }
+/* Scenery: one fixed layer pinned to the bottom ~22% of the viewport, a few inline-SVG paths,
+   drawn once and never redrawn (no canvas, no per-frame JS) — three ridgelines in deepening
+   blue-greys with soft white snowcaps, plus a handful of dark pine silhouettes on the near ridge. */
+html[data-theme="frost"] body::before {
+  display: block; inset: auto 0 0 0; height: 22vh;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 400' preserveAspectRatio='none'%3E%3Cpath d='M0,200 L140,150 L260,185 L400,140 L540,180 L680,150 L820,195 L960,155 L1100,190 L1260,145 L1400,185 L1600,160 L1600,400 L0,400 Z' fill='%23c9d7e3'/%3E%3Cpath d='M375,152 L400,140 L425,153 Z M1235,157 L1260,145 L1285,158 Z M655,161 L680,150 L705,162 Z' fill='%23ffffff' opacity='0.85'/%3E%3Cpath d='M0,280 L100,230 L240,260 L380,200 L520,250 L660,210 L800,265 L960,215 L1120,255 L1280,205 L1440,250 L1600,225 L1600,400 L0,400 Z' fill='%23a9bccd'/%3E%3Cpath d='M355,212 L380,200 L405,214 Z M1255,217 L1280,205 L1305,218 Z M635,222 L660,210 L685,223 Z' fill='%23ffffff' opacity='0.85'/%3E%3Cpath d='M0,330 L120,270 L260,300 L420,250 L580,295 L740,260 L900,305 L1080,255 L1260,300 L1440,265 L1600,295 L1600,400 L0,400 Z' fill='%237f98ad'/%3E%3Cpath d='M392,264 L420,250 L448,265 Z M1052,270 L1080,255 L1108,271 Z' fill='%23ffffff' opacity='0.8'/%3E%3Cpath d='M190,290 L200,262 L210,290 Z M180,300 L200,270 L220,300 Z M330,275 L340,247 L350,275 Z M320,285 L340,255 L360,285 Z M750,270 L760,242 L770,270 Z M740,280 L760,250 L780,280 Z M940,300 L950,272 L960,300 Z M930,310 L950,280 L970,310 Z M1290,285 L1300,257 L1310,285 Z M1280,295 L1300,265 L1320,295 Z' fill='%232c3b48' opacity='0.9'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: bottom center; background-size: 100% 100%;
+  -webkit-mask-image: none; mask-image: none;
+}
+/* Aurora: two-three soft skewed bands (green-teal + violet) across the upper third, blurred once
+   via `filter`, not redrawn — opacity is the only thing that ever moves on it (below), gated off
+   under reduced motion and whenever the FX toggle (body[data-bg="canvas"]) is off. */
+html[data-theme="frost"] body::after {
+  display: block; inset: 0 0 auto 0; height: 42vh; filter: blur(55px);
+  background:
+    linear-gradient(100deg, transparent 0%, rgba(95, 224, 176, 0.38) 16%, transparent 40%),
+    linear-gradient(115deg, transparent 28%, rgba(138, 124, 240, 0.32) 48%, transparent 70%),
+    linear-gradient(95deg, transparent 55%, rgba(95, 224, 176, 0.26) 72%, transparent 94%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-theme="frost"] body[data-bg="canvas"]::after { animation: frost-aurora-breathe 26s ease-in-out infinite; }
+}
+@keyframes frost-aurora-breathe { 0%, 100% { opacity: 0.82; } 50% { opacity: 1; } }
+html[data-theme="frost"] .scan, html[data-theme="frost"] .topbar::after { display: none; }
+html[data-theme="frost"] .topbar {
+  background: var(--glass-solid);
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html[data-theme="frost"] .topbar { background: var(--glass); -webkit-backdrop-filter: blur(16px) saturate(1.3); backdrop-filter: blur(16px) saturate(1.3); }
+}
+html[data-theme="frost"] .topbar::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; pointer-events: none;
+  background: linear-gradient(90deg, rgba(95, 224, 176, 0.55), rgba(138, 124, 240, 0.45), rgba(95, 224, 176, 0.55));
+}
+html[data-theme="frost"] .logo {
+  animation: none; box-shadow: none;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg stroke='white' stroke-width='1.6' stroke-linecap='round'%3E%3Cline x1='12' y1='2' x2='12' y2='22'/%3E%3Cline x1='3.5' y1='6.5' x2='20.5' y2='17.5'/%3E%3Cline x1='20.5' y1='6.5' x2='3.5' y2='17.5'/%3E%3C/g%3E%3C/svg%3E"),
+    linear-gradient(135deg, var(--accent), var(--accent-2));
+  background-size: 60%, cover;
+  background-position: center, center;
+  background-repeat: no-repeat, no-repeat;
+}
+html[data-theme="frost"] .brand h1 { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: var(--glacier); filter: none; }
+html[data-theme="frost"] .panel {
+  border-radius: var(--radius); border: 1px solid var(--line-strong);
+  box-shadow: 0 8px 24px rgba(30, 60, 90, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+html[data-theme="frost"] .panel::before {
+  content: none;
+}
+/* Frost rime: a thin crystalline fringe along the panel's top edge, re-purposing the neon ring's
+   ::after slot. Static — no animation, no per-frame cost. */
+html[data-theme="frost"] .panel::after {
+  content: ""; position: absolute; top: 0; bottom: auto; left: 10px; right: 10px; height: 5px; border-radius: 3px;
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.95) 0 3px, rgba(255, 255, 255, 0.15) 3px 6px),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.85), transparent);
+  opacity: 0.75; pointer-events: none;
+}
+html[data-theme="frost"] .panel-head::before {
+  content: none;
+}
+html[data-theme="frost"] .panel-head h2 { color: var(--glacier); }
+html[data-theme="frost"] .panel-head h2::before { background: var(--accent-2); box-shadow: 0 0 8px rgba(42, 163, 154, 0.4); }
+html[data-theme="frost"] .panel:hover { box-shadow: 0 10px 28px rgba(30, 60, 90, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.9); }
+html[data-theme="frost"] .panel:hover,
+html[data-theme="frost"] .card:hover {
+  --mo: 0%;
+}
+html[data-theme="frost"] .card[data-state="running"]:not(.enter) {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--c-running) 40%, transparent);
+}
+html[data-theme="frost"] .pill.has-items { box-shadow: none; border-color: var(--c-waiting-user); }
+html[data-theme="frost"] .fchip[aria-pressed="true"] { box-shadow: none; }
+html[data-theme="frost"] .chat-drawer-head { background: linear-gradient(90deg, rgba(47, 127, 181, 0.12), rgba(42, 163, 154, 0.1)); }
+html[data-theme="frost"] .chat-drawer-title::before { box-shadow: none; }
+html[data-theme="frost"] ::-webkit-scrollbar-thumb { background: var(--line-strong); }
+html[data-theme="frost"] ::-webkit-scrollbar-thumb:hover { background: var(--accent-3); }
+html[data-theme="frost"] .search,
+html[data-theme="frost"] .settings-field select { background: rgba(255, 255, 255, 0.7); border-color: var(--line-strong); }
+html[data-theme="frost"] .search:focus-within { box-shadow: 0 0 0 3px var(--accent-glow); }
+html[data-theme="frost"] .todo,
+html[data-theme="frost"] .thread,
+html[data-theme="frost"] .history-list,
+html[data-theme="frost"] .textbox { background: rgba(255, 255, 255, 0.4); }
+html[data-theme="frost"] .todo-check,
+html[data-theme="frost"] .todo input[type="checkbox"] { background: rgba(255, 255, 255, 0.7); }
+html[data-theme="frost"] .card {
+  background-image: radial-gradient(260px circle at var(--mx) var(--my), color-mix(in srgb, var(--accent-3) var(--mo), transparent), transparent 70%), linear-gradient(135deg, rgba(255, 255, 255, 0.42), rgba(238, 244, 248, 0.32));
+  box-shadow: 0 1px 2px rgba(80, 110, 135, 0.1);
+}
+html[data-theme="frost"] .md,
+html[data-theme="frost"] .thread-entry .thread-text,
+html[data-theme="frost"] .history-text,
+html[data-theme="frost"] .feed-text { color: var(--text); }
+html[data-theme="frost"] .history-error { color: var(--bad); }
+html[data-theme="frost"] .card-status,
+html[data-theme="frost"] .agent-row { color: var(--muted); }
+html[data-theme="frost"] a { color: var(--accent); }
+html[data-theme="frost"] .md strong { color: var(--text); background: none; text-shadow: none; }
+/* Icy accents: buttons and badge-style chips (not the semantic state fchips, whose border/dot
+   colours already carry meaning) get a subtle white-to-ice gradient and a glacier-blue hover
+   edge; the "live" pill and its running dots go aurora-teal instead of --ok green. */
+html[data-theme="frost"] .icon-btn,
+html[data-theme="frost"] .ghost-btn,
+html[data-theme="frost"] .pill,
+html[data-theme="frost"] .count { background: linear-gradient(180deg, #ffffff, #e6f0f7); }
+html[data-theme="frost"] .icon-btn:hover,
+html[data-theme="frost"] .ghost-btn:hover { color: var(--glacier); border-color: var(--glacier); }
+html[data-theme="frost"] .pill:hover { border-color: var(--glacier); }
+html[data-theme="frost"] .badge[data-state="live"] { color: var(--accent-2); border-color: rgba(42, 163, 154, 0.4); }
+html[data-theme="frost"] .badge[data-state="live"] .dot,
+html[data-theme="frost"] .agents-badge[data-state="live"] .dot { background: var(--accent-2); box-shadow: 0 0 8px var(--accent-2); }
+/* Frost: translucent header and panels even while the particle canvas runs. The perf rule above
+   swaps them to a solid colour with no blur; frost keeps "no blur" (the cost was re-sampling
+   blur behind moving snow) but uses a see-through tint, which is just alpha compositing. */
+html[data-theme="frost"] body[data-bg="canvas"] .topbar,
+html[data-theme="frost"] body[data-bg="canvas"] .panel,
+html[data-theme="frost"] body[data-bg="canvas"] .layout.chat-docked #chat-slot {
+  background-color: rgba(240, 247, 252, 0.62) !important;
+}
+
+/* ---------- autumn: quiet surfaces ----------
+   A warm New England fall afternoon: a STATIC gold-to-amber sky, a STATIC layered hill/treeline
+   silhouette drawn once as an inline-SVG data-URI on the re-purposed body::before (fixed,
+   z-index -1, under every panel), and a STATIC warm haze band on the re-purposed body::after
+   (same layer, same z-index, above #bg-canvas's falling leaves which sit at z-index -3).
+   Frosted-glass panels/cards (still blurred, via the neon :root rules above) read as parchment
+   over that scenery. Covers every literal dark-rgba surface the neon rules hard-code, same set
+   frost covers above, plus the .textbox textarea frost itself missed. */
+html[data-theme="autumn"] body {
+  background: linear-gradient(180deg, #3d5f92 0%, #6f86b0 20%, #c98a9a 42%, #f0936a 60%, #f8b765 76%, #fbd89a 86%);
+  background-attachment: fixed;
+}
+html[data-theme="autumn"] body::before, html[data-theme="autumn"] body::after { display: none; }
+/* Scenery: one fixed layer pinned to the bottom ~22% of the viewport, a few inline-SVG paths and
+   circles, drawn once and never redrawn (no canvas, no per-frame JS) — three rolling hill tones,
+   a treeline of rounded fall-coloured canopies along the near ridge, and a thin barn/steeple
+   silhouette. */
+html[data-theme="autumn"] body::before {
+  display: block; inset: auto 0 0 0; height: 22vh;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 400' preserveAspectRatio='none'%3E%3Cpath d='M0,250 Q260,205 520,235 Q800,265 1060,220 Q1330,180 1600,225 L1600,400 L0,400 Z' fill='%23b9798a'/%3E%3Cpath d='M0,262 Q8,244 16,246 Q24,243 32,262 L41,236 L58,262 L65,235 L78,262 Q79,236 87,240 Q96,235 104,262 Q105,235 114,239 Q123,233 133,262 Q135,245 146,247 Q157,244 168,262 Q165,244 172,247 Q179,243 186,262 Q190,239 197,242 Q204,238 212,262 L223,240 L241,262 Q241,240 251,244 Q260,239 270,262 Q271,242 280,245 Q288,241 297,262 Q299,239 307,242 Q314,238 322,262 Q328,242 338,245 Q347,241 357,262 Q355,237 363,241 Q372,235 380,262 Q380,238 386,241 Q393,237 400,262 Q405,242 416,245 Q426,241 437,262 Q438,240 447,243 Q456,239 466,262 L479,232 L496,262 Q500,234 509,238 Q519,233 528,262 L535,232 L552,262 L560,239 L574,262 Q577,242 584,245 Q591,241 598,262 Q601,240 608,243 Q615,239 622,262 Q629,236 639,239 Q649,234 659,262 Q659,235 667,239 Q675,234 683,262 Q682,243 689,246 Q696,242 703,262 L716,237 L734,262 Q734,239 743,242 Q751,238 759,262 Q762,238 771,242 Q780,237 789,262 Q789,236 800,240 Q810,235 821,262 Q823,241 831,244 Q840,240 848,262 Q849,244 856,247 Q863,244 869,262 L878,240 L894,262 L900,236 L913,262 Q919,244 928,246 Q938,243 947,262 Q947,244 955,247 Q963,243 971,262 L985,234 L1002,262 Q1001,242 1009,245 Q1017,241 1025,262 Q1023,235 1029,239 Q1036,233 1042,262 Q1044,245 1053,247 Q1062,244 1071,262 Q1078,237 1088,241 Q1099,236 1109,262 Q1107,237 1114,240 Q1121,235 1128,262 Q1132,243 1140,246 Q1148,242 1156,262 Q1163,236 1174,240 Q1184,235 1194,262 Q1196,239 1203,243 Q1211,238 1218,262 Q1216,242 1222,245 Q1229,241 1236,262 Q1242,240 1253,243 Q1264,239 1275,262 Q1281,241 1292,244 Q1303,240 1313,262 Q1310,243 1317,246 Q1325,242 1332,262 Q1339,240 1349,243 Q1359,239 1370,262 Q1371,238 1378,241 Q1384,237 1391,262 Q1397,240 1407,243 Q1417,239 1427,262 Q1429,236 1437,240 Q1445,235 1453,262 Q1455,235 1463,239 Q1471,233 1479,262 Q1478,244 1485,246 Q1492,243 1499,262 Q1502,236 1509,240 Q1516,235 1524,262 Q1527,239 1535,242 Q1543,238 1551,262 Q1552,238 1563,242 Q1574,237 1585,262 Q1588,235 1597,239 Q1605,234 1614,262 L1600,400 L0,400 Z' fill='%238f4f5e'/%3E%3Cpath d='M0,300 Q300,268 620,292 Q900,312 1200,282 Q1420,265 1600,290 L1600,400 L0,400 Z' fill='%237a3e3a'/%3E%3Cpath d='M0,318 Q10,285 20,290 Q30,283 41,318 L54,274 L74,318 Q80,282 91,287 Q101,280 112,318 Q118,274 130,280 Q141,271 152,318 Q155,290 167,294 Q179,289 191,318 L195,265 L213,318 Q219,280 232,286 Q245,278 258,318 L272,265 L296,318 Q297,285 308,290 Q318,284 328,318 Q332,276 344,283 Q356,274 368,318 Q371,281 383,287 Q396,279 408,318 Q411,281 423,286 Q434,279 446,318 Q454,274 467,281 Q480,272 493,318 Q492,273 504,280 Q516,271 528,318 L534,273 L552,318 Q552,278 561,284 Q570,276 579,318 Q584,277 594,283 Q603,275 613,318 Q616,273 631,279 Q645,270 659,318 Q664,281 675,287 Q686,280 697,318 Q701,282 710,288 Q720,281 730,318 Q731,285 740,290 Q750,283 760,318 L772,273 L797,318 L810,272 L836,318 L858,261 L885,318 Q880,276 889,282 Q898,274 906,318 Q908,274 919,280 Q931,271 942,318 Q940,273 950,280 Q959,271 969,318 Q972,289 981,294 Q990,288 999,318 Q1000,273 1009,280 Q1018,271 1027,318 L1040,264 L1058,318 Q1065,284 1076,289 Q1088,282 1099,318 Q1104,288 1114,293 Q1125,287 1135,318 L1143,280 L1161,318 Q1162,285 1173,290 Q1183,283 1194,318 Q1196,287 1207,292 Q1219,286 1231,318 Q1227,290 1237,294 Q1247,289 1257,318 Q1259,282 1269,287 Q1279,280 1289,318 Q1292,282 1305,288 Q1319,281 1333,318 Q1337,281 1348,287 Q1359,279 1370,318 Q1376,275 1387,282 Q1398,273 1408,318 L1423,276 L1445,318 Q1442,277 1451,283 Q1460,275 1469,318 Q1468,275 1478,281 Q1487,273 1496,318 Q1500,286 1510,291 Q1521,284 1531,318 Q1532,282 1541,288 Q1551,280 1560,318 Q1571,280 1586,286 Q1601,278 1616,318 L1600,400 L0,400 Z' fill='%235a2a26'/%3E%3Cpath d='M1180,300 L1180,272 L1196,258 L1212,272 L1212,300 Z M1240,300 L1240,262 L1246,262 L1246,236 L1249,226 L1252,236 L1252,262 L1258,262 L1258,300 Z' fill='%234a2220'/%3E%3Cpath d='M0,360 L25,302 L50,360 Q53,310 66,318 Q80,308 94,360 L103,305 L123,360 Q125,322 135,328 Q145,320 156,360 Q160,310 174,317 Q189,307 204,360 Q210,301 225,310 Q241,298 257,360 Q260,319 278,325 Q296,317 314,360 Q312,302 322,311 Q332,299 343,360 L367,288 L399,360 Q401,302 415,311 Q429,299 443,360 Q450,301 465,310 Q479,298 494,360 L508,313 L532,360 Q532,302 543,311 Q554,299 564,360 Q572,306 587,314 Q602,303 617,360 Q615,304 632,313 Q648,301 664,360 Q667,321 682,327 Q698,319 713,360 Q708,316 719,323 Q729,314 740,360 Q745,299 761,308 Q777,296 793,360 Q792,306 806,314 Q820,303 834,360 L854,311 L885,360 Q885,315 901,322 Q917,313 933,360 Q925,316 935,323 Q946,314 956,360 Q965,316 980,322 Q996,313 1011,360 Q1012,320 1026,326 Q1039,318 1053,360 L1075,284 L1110,360 Q1112,299 1129,308 Q1145,296 1162,360 Q1157,299 1169,308 Q1180,296 1192,360 Q1195,310 1206,317 Q1217,307 1228,360 Q1232,310 1249,318 Q1265,308 1282,360 Q1283,301 1295,309 Q1307,298 1319,360 Q1315,311 1325,318 Q1335,308 1345,360 Q1347,314 1358,321 Q1369,312 1380,360 Q1384,304 1394,313 Q1404,301 1414,360 Q1420,305 1438,313 Q1455,302 1473,360 Q1469,313 1482,320 Q1495,311 1508,360 Q1511,312 1524,319 Q1537,310 1550,360 Q1546,302 1556,311 Q1567,299 1578,360 Q1585,316 1597,323 Q1609,314 1621,360 L1600,400 L0,400 Z' fill='%233a1a17'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: bottom center; background-size: 100% 100%;
+  -webkit-mask-image: none; mask-image: none;
+}
+/* Warm haze: soft golden-amber bands across the upper third, blurred once via `filter`, not
+   redrawn — opacity is the only thing that ever moves on it (below), gated off under reduced
+   motion and whenever the FX toggle (body[data-bg="canvas"]) is off. */
+html[data-theme="autumn"] body::after {
+  display: block; inset: 0 0 auto 0; height: 38vh; filter: blur(55px);
+  background:
+    linear-gradient(100deg, transparent 0%, rgba(255, 175, 180, 0.18) 18%, transparent 42%),
+    linear-gradient(115deg, transparent 30%, rgba(255, 160, 110, 0.24) 50%, transparent 72%),
+    linear-gradient(95deg, transparent 58%, rgba(255, 200, 140, 0.22) 75%, transparent 96%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-theme="autumn"] body[data-bg="canvas"]::after { animation: autumn-haze-breathe 26s ease-in-out infinite; }
+}
+@keyframes autumn-haze-breathe { 0%, 100% { opacity: 0.82; } 50% { opacity: 1; } }
+html[data-theme="autumn"] .scan, html[data-theme="autumn"] .topbar::after { display: none; }
+html[data-theme="autumn"] .topbar {
+  background: var(--glass-solid);
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html[data-theme="autumn"] .topbar { background: var(--glass); -webkit-backdrop-filter: blur(16px) saturate(1.3); backdrop-filter: blur(16px) saturate(1.3); }
+}
+html[data-theme="autumn"] .topbar::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; pointer-events: none;
+  background: linear-gradient(90deg, rgba(184, 69, 47, 0.55), rgba(217, 119, 43, 0.45), rgba(184, 69, 47, 0.55));
+}
+html[data-theme="autumn"] .logo {
+  animation: none; box-shadow: none;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='white' d='M12 2 L14 8 L20 7 L16 11 L21 14 L15 14 L16 20 L12 16 L8 20 L9 14 L3 14 L8 11 L4 7 L10 8 Z'/%3E%3Cline x1='12' y1='16' x2='12' y2='22' stroke='white' stroke-width='1.4'/%3E%3C/svg%3E"),
+    linear-gradient(135deg, var(--accent), var(--accent-2));
+  background-size: 60%, cover;
+  background-position: center, center;
+  background-repeat: no-repeat, no-repeat;
+}
+html[data-theme="autumn"] .brand h1 { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: var(--accent); filter: none; }
+html[data-theme="autumn"] .panel {
+  border-radius: var(--radius); border: 1px solid var(--line-strong);
+  box-shadow: 0 8px 24px rgba(90, 50, 20, 0.18), inset 0 1px 0 rgba(255, 250, 240, 0.9);
+}
+html[data-theme="autumn"] .panel::before {
+  content: none;
+}
+html[data-theme="autumn"] .panel::after {
+  content: none;
+}
+html[data-theme="autumn"] .panel-head::before {
+  content: none;
+}
+html[data-theme="autumn"] .panel-head h2 { color: var(--cranberry); }
+html[data-theme="autumn"] .panel-head h2::before { background: var(--accent-2); box-shadow: 0 0 8px rgba(217, 119, 43, 0.4); }
+html[data-theme="autumn"] .panel:hover { box-shadow: 0 10px 28px rgba(90, 50, 20, 0.22), inset 0 1px 0 rgba(255, 250, 240, 0.9); }
+html[data-theme="autumn"] .panel:hover,
+html[data-theme="autumn"] .card:hover {
+  --mo: 0%;
+}
+html[data-theme="autumn"] .card[data-state="running"]:not(.enter) {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--c-running) 40%, transparent);
+}
+html[data-theme="autumn"] .pill.has-items { box-shadow: none; border-color: var(--c-waiting-user); }
+html[data-theme="autumn"] .fchip[aria-pressed="true"] { box-shadow: none; }
+html[data-theme="autumn"] .chat-drawer-head { background: linear-gradient(90deg, rgba(184, 69, 47, 0.12), rgba(217, 119, 43, 0.1)); }
+html[data-theme="autumn"] .chat-drawer-title::before { box-shadow: none; }
+html[data-theme="autumn"] ::-webkit-scrollbar-thumb { background: var(--line-strong); }
+html[data-theme="autumn"] ::-webkit-scrollbar-thumb:hover { background: var(--accent-3); }
+html[data-theme="autumn"] .search,
+html[data-theme="autumn"] .settings-field select { background: rgba(253, 246, 234, 0.7); border-color: var(--line-strong); }
+html[data-theme="autumn"] .search:focus-within { box-shadow: 0 0 0 3px var(--accent-glow); }
+html[data-theme="autumn"] .todo,
+html[data-theme="autumn"] .thread,
+html[data-theme="autumn"] .history-list,
+html[data-theme="autumn"] .textbox { background: rgba(253, 246, 234, 0.4); }
+/* The note box textarea and its focus ring are literal dark-neon rgba in the base rules above
+   (frost missed this one); autumn covers it the same way zen does. */
+html[data-theme="autumn"] .textbox textarea { background: rgba(253, 246, 234, 0.7); border-color: var(--line-strong); color: var(--text); }
+html[data-theme="autumn"] .textbox textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-glow); }
+html[data-theme="autumn"] .todo-check,
+html[data-theme="autumn"] .todo input[type="checkbox"] { background: rgba(253, 246, 234, 0.7); }
+html[data-theme="autumn"] .card {
+  background-image: radial-gradient(260px circle at var(--mx) var(--my), color-mix(in srgb, var(--accent-3) var(--mo), transparent), transparent 70%), linear-gradient(135deg, rgba(252, 250, 245, 0.66), rgba(246, 241, 232, 0.5));
+  box-shadow: 0 1px 2px rgba(90, 50, 20, 0.12);
+}
+html[data-theme="autumn"] .md,
+html[data-theme="autumn"] .thread-entry .thread-text,
+html[data-theme="autumn"] .history-text,
+html[data-theme="autumn"] .feed-text { color: var(--text); }
+html[data-theme="autumn"] .history-error { color: var(--bad); }
+html[data-theme="autumn"] .card-status,
+html[data-theme="autumn"] .agent-row { color: var(--muted); }
+html[data-theme="autumn"] a { color: var(--accent); }
+html[data-theme="autumn"] .md strong { color: var(--text); background: none; text-shadow: none; }
+/* Warm accents: buttons and badge-style chips (not the semantic state fchips, whose border/dot
+   colours already carry meaning) get a warm cream gradient and a maple-red hover edge; the
+   "live" pill and its running dots go pumpkin instead of --ok moss. */
+html[data-theme="autumn"] .icon-btn,
+html[data-theme="autumn"] .ghost-btn,
+html[data-theme="autumn"] .pill,
+html[data-theme="autumn"] .count { background: linear-gradient(180deg, #fdf6ea, #f3e2c8); }
+html[data-theme="autumn"] .icon-btn:hover,
+html[data-theme="autumn"] .ghost-btn:hover { color: var(--accent); border-color: var(--accent); }
+html[data-theme="autumn"] .pill:hover { border-color: var(--accent); }
+html[data-theme="autumn"] .badge[data-state="live"] { color: var(--c-running); border-color: rgba(217, 119, 43, 0.4); }
+html[data-theme="autumn"] .badge[data-state="live"] .dot,
+html[data-theme="autumn"] .agents-badge[data-state="live"] .dot { background: var(--c-running); box-shadow: 0 0 8px var(--c-running); }
+/* Autumn: translucent header and panels even while the particle canvas runs. The perf rule above
+   swaps them to a solid colour with no blur; autumn keeps "no blur" (the cost was re-sampling
+   blur behind moving leaves) but uses a see-through parchment tint, which is just alpha
+   compositing. */
+html[data-theme="autumn"] body[data-bg="canvas"] .topbar,
+html[data-theme="autumn"] body[data-bg="canvas"] .panel,
+html[data-theme="autumn"] body[data-bg="canvas"] .layout.chat-docked #chat-slot {
+  background-color: rgba(252, 250, 245, 0.66) !important;
+}
+
+/* Autumn: decision buttons in maple instead of the neon lavender */
+html[data-theme="autumn"] .opt { border-color: rgba(184, 69, 47, 0.45); background: rgba(184, 69, 47, 0.07); }
+html[data-theme="autumn"] .opt:hover { background: rgba(184, 69, 47, 0.16); box-shadow: 0 0 10px rgba(184, 69, 47, 0.18); }
+
+/* ---------- rain: quiet surfaces ----------
+   A grey, cosy rainy afternoon: STATIC slate sky with a lighter band, STATIC blurred cloud masses
+   (body::after, blurred once via `filter`), STATIC inline-SVG misty skyline with a few lamp-lit
+   windows (body::before, bottom ~20%). The only DOM animation is the cloud opacity breathe,
+   gated like autumn's haze. Rain itself is drawn on #bg-canvas by the shared particle loop. */
+html[data-theme="rain"] body {
+  background:
+    radial-gradient(ellipse 70% 26% at 62% 76%, rgba(255, 255, 255, 0.2), transparent 70%),
+    linear-gradient(180deg, #5f6f7f 0%, #8a9aa8 50%, #b7c2cb 86%);
+  background-attachment: fixed;
+}
+html[data-theme="rain"] body::before, html[data-theme="rain"] body::after { display: none; }
+html[data-theme="rain"] body::before {
+  display: block; inset: auto 0 0 0; height: 20vh;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1600 300' preserveAspectRatio='none'%3E%3Cpath d='M0,300V170H70V140H120V165H190V120H215V100H225V120H260V160H340V135H400V170H480V145H540V110H590V150H680V130H740V165H820V125H870V155H950V140H1010V105H1060V150H1140V135H1200V170H1290V130H1350V160H1430V120H1480V155H1600V300Z' fill='%239aa7b2' opacity='0.8'/%3E%3Cpath d='M0,300V230H60V200H130V240H210V190H260V170H300V190H330V235H420V205H500V245H590V215H660V185H720V225H800V250H890V210H960V180H1000V160H1040V180H1090V230H1170V200H1250V240H1330V205H1400V185H1450V225H1530V210H1600V300Z' fill='%234f5d69'/%3E%3Cpath d='M75,215h8v10h-8zM100,225h8v10h-8zM270,185h8v10h-8zM435,222h8v10h-8zM470,235h8v10h-8zM675,200h8v10h-8zM695,215h8v10h-8zM1010,176h8v10h-8zM1190,218h8v10h-8zM1225,232h8v10h-8zM1415,202h8v10h-8zM1550,228h8v10h-8z' fill='%23f3c77a' opacity='0.55'/%3E%3Cpath d='M77,227h3v73h-3zM272,197h3v103h-3zM677,212h3v88h-3zM1012,188h3v112h-3zM1417,214h3v86h-3z' fill='%23f3c77a' opacity='0.12'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: bottom center; background-size: 100% 100%;
+  -webkit-mask-image: none; mask-image: none;
+}
+html[data-theme="rain"] body::after {
+  display: block; inset: 0 0 auto 0; height: 36vh; filter: blur(34px);
+  background:
+    radial-gradient(ellipse 22% 38% at 10% 30%, rgba(214, 224, 232, 0.5), transparent 70%),
+    radial-gradient(ellipse 26% 42% at 34% 18%, rgba(200, 212, 222, 0.45), transparent 70%),
+    radial-gradient(ellipse 24% 36% at 58% 34%, rgba(222, 231, 238, 0.42), transparent 70%),
+    radial-gradient(ellipse 28% 44% at 82% 20%, rgba(205, 216, 226, 0.46), transparent 70%),
+    radial-gradient(ellipse 20% 30% at 98% 40%, rgba(214, 224, 232, 0.4), transparent 70%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-theme="rain"] body[data-bg="canvas"]::after { animation: rain-cloud-breathe 30s ease-in-out infinite; }
+}
+@keyframes rain-cloud-breathe { 0%, 100% { opacity: 0.8; } 50% { opacity: 1; } }
+html[data-theme="rain"] .scan, html[data-theme="rain"] .topbar::after { display: none; }
+html[data-theme="rain"] .topbar { background: var(--glass-solid); }
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html[data-theme="rain"] .topbar { background: var(--glass); -webkit-backdrop-filter: blur(16px) saturate(1.2); backdrop-filter: blur(16px) saturate(1.2); }
+}
+html[data-theme="rain"] .topbar::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 3px; pointer-events: none;
+  background: linear-gradient(90deg, rgba(63, 127, 168, 0.55), rgba(217, 164, 65, 0.5), rgba(63, 127, 168, 0.55));
+}
+html[data-theme="rain"] .logo {
+  animation: none; box-shadow: none;
+  background: linear-gradient(135deg, var(--accent), #2d4a63);
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='white' d='M12 2C12 2 5 10 5 15a7 7 0 0 0 14 0C19 10 12 2 12 2Z'/%3E%3C/svg%3E"),
+    linear-gradient(135deg, var(--accent), #2d4a63);
+  background-size: 60%, cover;
+  background-position: center, center;
+  background-repeat: no-repeat, no-repeat;
+}
+html[data-theme="rain"] .brand h1 { background: none; -webkit-background-clip: border-box; background-clip: border-box; color: var(--cranberry); filter: none; }
+html[data-theme="rain"] .panel {
+  border-radius: var(--radius); border: 1px solid rgba(90, 110, 130, 0.3);
+  box-shadow: 0 8px 24px rgba(38, 56, 76, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+html[data-theme="rain"] .panel::before,
+html[data-theme="rain"] .panel::after,
+html[data-theme="rain"] .panel-head::before { content: none; }
+html[data-theme="rain"] .panel-head h2 { color: var(--cranberry); }
+html[data-theme="rain"] .panel-head h2::before { background: var(--accent-2); box-shadow: 0 0 8px rgba(217, 164, 65, 0.4); }
+html[data-theme="rain"] .panel:hover { box-shadow: 0 10px 28px rgba(38, 56, 76, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.75); }
+html[data-theme="rain"] .panel:hover,
+html[data-theme="rain"] .card:hover { --mo: 0%; }
+html[data-theme="rain"] .card[data-state="running"]:not(.enter) {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--c-running) 40%, transparent);
+}
+html[data-theme="rain"] .pill.has-items { box-shadow: none; border-color: var(--c-waiting-user); }
+html[data-theme="rain"] .fchip[aria-pressed="true"] { box-shadow: none; }
+html[data-theme="rain"] .chat-drawer-head { background: linear-gradient(90deg, rgba(63, 127, 168, 0.12), rgba(217, 164, 65, 0.1)); }
+html[data-theme="rain"] .chat-drawer-title::before { box-shadow: none; }
+html[data-theme="rain"] ::-webkit-scrollbar-thumb { background: var(--line-strong); }
+html[data-theme="rain"] ::-webkit-scrollbar-thumb:hover { background: var(--accent-3); }
+html[data-theme="rain"] .search,
+html[data-theme="rain"] .settings-field select { background: rgba(240, 245, 249, 0.7); border-color: var(--line-strong); }
+html[data-theme="rain"] .search:focus-within { box-shadow: 0 0 0 3px var(--accent-glow); }
+html[data-theme="rain"] .todo,
+html[data-theme="rain"] .thread,
+html[data-theme="rain"] .history-list,
+html[data-theme="rain"] .textbox { background: rgba(240, 245, 249, 0.4); }
+html[data-theme="rain"] .textbox textarea { background: rgba(240, 245, 249, 0.7); border-color: var(--line-strong); color: var(--text); }
+html[data-theme="rain"] .textbox textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-glow); }
+html[data-theme="rain"] .todo-check,
+html[data-theme="rain"] .todo input[type="checkbox"] { background: rgba(240, 245, 249, 0.7); }
+html[data-theme="rain"] .card {
+  background-image: radial-gradient(260px circle at var(--mx) var(--my), color-mix(in srgb, var(--accent-3) var(--mo), transparent), transparent 70%), linear-gradient(135deg, rgba(244, 248, 251, 0.66), rgba(228, 235, 241, 0.5));
+  box-shadow: 0 1px 2px rgba(38, 56, 76, 0.12);
+}
+html[data-theme="rain"] .md,
+html[data-theme="rain"] .thread-entry .thread-text,
+html[data-theme="rain"] .history-text,
+html[data-theme="rain"] .feed-text { color: var(--text); }
+html[data-theme="rain"] .history-error { color: var(--bad); }
+html[data-theme="rain"] .card-status,
+html[data-theme="rain"] .agent-row { color: var(--muted); }
+/* Link blue darkened from the accent so link text on the glass stays at AA. */
+html[data-theme="rain"] a { color: #27597c; }
+html[data-theme="rain"] .md strong { color: var(--text); background: none; text-shadow: none; }
+html[data-theme="rain"] .icon-btn,
+html[data-theme="rain"] .ghost-btn,
+html[data-theme="rain"] .pill,
+html[data-theme="rain"] .count { background: linear-gradient(180deg, #f1f5f8, #dde5ec); }
+html[data-theme="rain"] .icon-btn:hover,
+html[data-theme="rain"] .ghost-btn:hover { color: var(--accent); border-color: var(--accent); }
+html[data-theme="rain"] .pill:hover { border-color: var(--accent); }
+html[data-theme="rain"] .badge[data-state="live"] { color: var(--c-running); border-color: rgba(63, 127, 168, 0.4); }
+html[data-theme="rain"] .badge[data-state="live"] .dot,
+html[data-theme="rain"] .agents-badge[data-state="live"] .dot { background: var(--c-running); box-shadow: 0 0 8px var(--c-running); }
+/* Rain: translucent cool-glass header and panels while the particle canvas runs: tint only, no
+   blur (same reasoning as autumn: re-sampling blur behind moving streaks is the cost). */
+html[data-theme="rain"] body[data-bg="canvas"] .topbar,
+html[data-theme="rain"] body[data-bg="canvas"] .panel,
+html[data-theme="rain"] body[data-bg="canvas"] .layout.chat-docked #chat-slot {
+  background-color: rgba(236, 241, 245, 0.66) !important;
+}
+
+/* Rain: decision buttons in cool glass with a rain-blue edge instead of the neon lavender */
+html[data-theme="rain"] .opt { border-color: rgba(90, 110, 130, 0.4); background: rgba(240, 245, 249, 0.6); }
+html[data-theme="rain"] .opt:hover { border-color: var(--accent); background: rgba(63, 127, 168, 0.14); box-shadow: 0 0 10px rgba(63, 127, 168, 0.18); }
+
+
+/* ---------- 2026-11-13 layout rework: queue folds, landed fold, board drawer ---------- */
+.watch-group { margin-top: 14px; }
+.fold-line, .group-fold {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 4px 0; border: 0; background: transparent;
+  color: var(--muted); font: inherit; font-size: 12px; letter-spacing: 0.08em; text-align: left; cursor: pointer;
+}
+.group-fold { color: var(--c); text-transform: uppercase; letter-spacing: 0.1em; }
+.fold-line:hover, .group-fold:hover { color: var(--accent); }
+.chev, .group-fold::before { content: ""; width: 0; height: 0; border-left: 5px solid currentColor; border-top: 4px solid transparent; border-bottom: 4px solid transparent; }
+.group-fold::before { order: -1; }
+.fold-line[aria-expanded="true"] .chev, .group-fold[aria-expanded="true"]::before { transform: rotate(90deg); }
+.group.folded > .list, .group.folded > .older-btn { display: none; }
+.group > .group-head:has(.group-fold)::before { display: none; }
+#todo-watch { margin-top: 6px; }
+#todo-watch.collapsed { display: none; }
+.link-btn { margin-top: 6px; padding: 0; border: 0; background: transparent; color: var(--accent); font-size: 12px; text-decoration: underline; cursor: pointer; }
+.link-btn:hover { color: var(--text); }
+.card .md { max-width: 100%; }
+
+.btn-dot, .tab-dot {
+  display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%;
+  background: var(--warn, #ffb454); vertical-align: middle;
+}
+.drawer-btn[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.drawer {
+  position: fixed; top: var(--bar-h, 64px); right: 0; bottom: 0; width: min(580px, 94vw); z-index: 19;
+  display: flex; flex-direction: column;
+  background: var(--glass-solid); border-left: 1px solid var(--line-strong);
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.4);
+  /* Slide with transform only. visibility flips at the end of the slide-out so a closed drawer
+     is not focusable; no backdrop blur on this moving surface. */
+  transform: translateX(100%); visibility: hidden;
+  transition: transform 0.25s var(--ease), visibility 0s linear 0.25s;
+}
+.drawer.open { transform: none; visibility: visible; transition: transform 0.25s var(--ease), visibility 0s; }
+.drawer-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.drawer-tabs { display: flex; gap: 6px; flex: 1; }
+.drawer-tab {
+  padding: 5px 14px; border-radius: 999px; font-size: 13px; border: 1px solid var(--line);
+  background: transparent; color: var(--muted); cursor: pointer;
+}
+.drawer-tab:hover { color: var(--text); border-color: var(--accent); }
+.drawer-tab[aria-selected="true"] { color: var(--accent); border-color: var(--accent); background: rgba(255, 95, 210, 0.08); }
+.drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px 20px; }
+/* Drawer panels are flat: the drawer itself is the surface. The html/body prefix outranks the
+   per-theme .panel rules (borders, textures, rails, brackets, blur) without touching them. */
+html body .drawer .panel {
+  display: none; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent;
+  background-image: none; -webkit-backdrop-filter: none; backdrop-filter: none; animation: none;
+}
+html body .drawer .panel.on { display: block; }
+html body .drawer .panel::before, html body .drawer .panel::after, html body .drawer .panel > .panel-head::before { display: none; }
+html body .drawer .panel#sketch { background-image: none; }
+body[data-pane] .drawer {
+  position: static; transform: none; visibility: visible; width: auto; border: 0; box-shadow: none; background: transparent; display: block;
+}
+body[data-pane] .drawer-head { display: none; }
+body[data-pane] .drawer-body { overflow: visible; padding: 0; }
+html body[data-pane] .drawer .panel[data-pane-active] { display: block !important; }
+@media (prefers-reduced-motion: reduce) {
+  .drawer, .drawer.open { transition: none; }
+}
+
+/* ---------- to-do rows: one line, expand for context ---------- */
+.queue-label { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--faint); }
+.done-group { margin-top: 14px; }
+#todo-done { margin-top: 6px; }
+#todo-done.folded > .old-done { display: none; }
+.todo.open { border-color: var(--line-strong); }
+.todo-body { display: block; min-width: 0; }
+.todo-line { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 22px; cursor: pointer; }
+.todo-line .todo-text { flex: 1 1 auto; min-width: 0; }
+.todo-text > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+/* Expanded rows show the whole headline, wrapped. */
+.todo.open .todo-text > span:first-child { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.todo.open .todo-line { align-items: flex-start; }
+.todo-meta { flex-wrap: nowrap; }
+.chip.owner-chip, .chip.state-note { font-size: 11px; padding: 1px 6px; opacity: 0.8; white-space: nowrap; }
+.todo-panel { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 0.3s var(--ease), visibility 0s 0.3s; }
+.todo.open .todo-panel { grid-template-rows: 1fr; visibility: visible; transition-delay: 0s; }
+.todo-panel-inner { min-height: 0; overflow: hidden; }
+.todo-panel-body { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 8px 0 2px; }
+.todo-panel-body > * { max-width: 100%; }
+.todo-jump, .todo-panel .todo-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.todo-panel .note-row, .todo-panel .edit-btn { opacity: 1; pointer-events: auto; flex-wrap: wrap; }
+.todo-panel .box-slot, .todo-panel .thread { align-self: stretch; }
+@media (prefers-reduced-motion: reduce) { .todo-panel { transition: none; } }
+
+/* Pages: chip + actions button on a to-do row, and the page modal. */
+.chip.page-chip { font-size: 11px; padding: 1px 6px; opacity: 0.85; white-space: nowrap; color: var(--accent-3); border-color: var(--line-strong); }
+.todo:has(.page-chip:not([hidden])) .todo-line { cursor: pointer; }
+.page-modal { position: fixed; inset: 0; z-index: 9000; display: flex; align-items: center; justify-content: center; padding: 3vh 3vw; background: rgba(0, 0, 0, 0.6); }
+.page-modal-box { display: flex; flex-direction: column; width: 90vw; height: 90vh; max-width: 100%; max-height: 100%; overflow: hidden; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--glass-solid); color: var(--text); box-shadow: 0 8px 40px rgba(0, 0, 0, 0.5); }
+.page-modal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.page-modal-title { margin: 0; flex: 1 1 200px; min-width: 0; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-modal-jump { display: flex; flex-wrap: wrap; gap: 6px; }
+.page-modal-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.page-frame { display: block; width: 100%; height: 400px; border: 0; background: transparent; color-scheme: normal; }
+.page-modal-body .page-frame { height: 100%; }
+/* Inline pages take their content height (set from the frame's height message), capped at 70vh. */
+.page-frame.autosize { height: 32px; max-height: 70vh; border: 1px solid var(--line); border-radius: var(--radius-sm); box-sizing: border-box; }
+.todo-page { align-self: stretch; }
+.todo-page[hidden] { display: none; }
+
+/* One-line to-do rows: mark, headline (ellipsis), chips. */
+.todo { align-items: center; }
+.todo .mark { margin-top: 0; }
+.todo-line { flex-wrap: nowrap; }
+.todo-line .todo-text { flex: 1 1 0; min-width: 0; }
+.todo-line > .todo-meta-row { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; flex-wrap: nowrap; white-space: nowrap; }
+.todo-meta-row > * { flex: 0 0 auto; white-space: nowrap; }
+.todo-meta { display: flex; flex-wrap: nowrap; gap: 6px; }
+.chip.more-chip { cursor: default; }
+
+/* Card page (expanded view) and sheet pages in the sketch drawer. */
+.card-page { display: flex; flex-direction: column; gap: 6px; }
+.card-page[hidden] { display: none; }
+.card-page-bar { display: flex; justify-content: flex-end; }
+.sketch-tab.sketch-tab-page { max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sketch-content > .page-frame { height: 70vh; min-height: 320px; }

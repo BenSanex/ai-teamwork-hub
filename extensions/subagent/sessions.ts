@@ -24,8 +24,8 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
  * Workstream label of this pi process, propagated parent -> child through the
  * environment like the depth counter.
  *
- * A lead dispatched for ABC-123 carries label "ABC-123", so its workers
- * name themselves ABC-123-code-monkey, ABC-123-test-runner, and so on.
+ * A lead dispatched for TASK-2513 carries label "TASK-2513", so its workers
+ * name themselves TASK-2513-code-monkey, TASK-2513-test-runner, and so on.
  */
 export const LABEL_ENV_VAR = "PI_SUBAGENT_LABEL";
 
@@ -70,15 +70,30 @@ export interface SubagentRun {
 	parentRunId: string | null;
 	/** Root session this run belongs to, so one TUI never shows another's tree. */
 	rootId: string;
-	/** OS pid of the spawned child process, set right after `spawn()`. Absent for records
+	/** A spawned `pi` child process (default, field omitted) or an in-process pi-durable Harness conversation. */
+	runner?: "spawned" | "durable";
+	/**
+	 * Claude Code transcript session id backing a durable run's conversation, captured from the Claude Agent SDK
+	 * provider's `onSessionId`. Needed alongside `sessionId` (the pi-durable conversation id) because resuming the
+	 * Claude side of a durable run after a process restart is a second, separate resume call.
+	 */
+	claudeSessionId?: string;
+	/** OS pid of the spawned child process, set right after `spawn()`. Absent for durable runs and for records
 	 *  written before this field existed. Restart recovery's only way to tell a dead process run from a live one. */
 	pid?: number;
-	/** Set by restart recovery when a `running` record's process was found dead at startup. */
+	/** OS pid of the pi process hosting a durable run's in-process conversation, set when the run is created or
+	 *  (re)resumed. Lets restart recovery tell "alive in another pi window" from "its host crashed" for the
+	 *  runner that has no child OS process of its own to check - absent means unverifiable, never resumable. */
+	hostPid?: number;
+	/** Set by restart recovery when a `running` record's process/conversation was found dead at startup. */
 	interruptedAt?: string;
 	/** Last write time of the run's own session transcript file, as of when restart recovery found it dead. */
 	lastActivityAt?: string;
 	/** One-line summary of the last tool call seen in the transcript, as of when restart recovery found it dead. */
 	lastToolCall?: string;
+	/** Set by restart recovery when a durable run was auto-resumed after a restart, so a later recovery pass
+	 *  (or a human) can see this one has already been picked back up once. */
+	autoResumedAt?: string;
 	/** Set by the `expect_wait` tool: the watchdog (extensions/watchdog) stays quiet about this run making no
 	 *  progress until this ISO timestamp passes, for a lead/worker that knows it is about to go quiet for a
 	 *  while (a long build, a VM boot) and does not want that mistaken for a stall. */
@@ -86,6 +101,9 @@ export interface SubagentRun {
 	/** Latest report_up note from this run, and when it was sent. */
 	lastNote?: string;
 	lastNoteAt?: string;
+	/** Why the run ended, when someone marked it failed on purpose (the chief of staff killing a run). A "failed"
+	 *  record carrying this is reported as "stopped", not "failed". */
+	error?: string;
 }
 
 export function getSubagentSessionDir(): string {
@@ -104,7 +122,7 @@ function getRunsDir(): string {
  * Strip a label down to filename-safe characters without touching case.
  *
  * Ticket keys are the common case and they are conventionally upper case, so
- * lowercasing here would turn ABC-123 into abc-123 and make the session
+ * lowercasing here would turn TASK-2513 into app-2513 and make the session
  * names stop matching what the ticket is actually called.
  */
 function sanitizeLabel(text: string, maxLength: number): string {
@@ -146,7 +164,7 @@ export function resolveWorkstreamLabel(task: string, explicit?: string): string 
 	if (explicit?.trim()) return sanitizeLabel(explicit, 40) || "work";
 
 	// A ticket key is the most useful label available, and the task text almost
-	// always carries one in this workspace (ABC-123, XYZ-42).
+	// always carries one in this workspace (TASK-2513, TASK-4248).
 	const ticket = task.match(/\b[A-Z][A-Z0-9]*-\d+\b/);
 	if (ticket) return ticket[0];
 
@@ -201,6 +219,20 @@ export function recordRun(run: SubagentRun): void {
 	}
 }
 
+/**
+ * Full path of a run's own transcript (named <timestamp>_<sessionId>.jsonl by pi's session storage), or null.
+ * Passing this to pi's --session makes it open the file directly; a bare id is looked up by header id and
+ * filtered by cwd, and a miss silently starts a brand-new session.
+ */
+export function findSessionFile(sessionDir: string, sessionId: string): string | null {
+	try {
+		const match = fs.readdirSync(sessionDir).find((f) => f.endsWith(`_${sessionId}.jsonl`));
+		return match ? path.join(sessionDir, match) : null;
+	} catch {
+		return null;
+	}
+}
+
 export function updateRunStatus(sessionId: string, status: RunStatus): void {
 	try {
 		const filePath = runFilePath(sessionId);
@@ -210,6 +242,18 @@ export function updateRunStatus(sessionId: string, status: RunStatus): void {
 		fs.writeFileSync(filePath, JSON.stringify(run, null, 2), "utf-8");
 	} catch {
 		/* a run we cannot update just keeps its previous status */
+	}
+}
+
+/** Record (or update, on resume) the pid of the pi process currently hosting a durable run's conversation. */
+export function updateRunHostPid(sessionId: string, hostPid: number): void {
+	try {
+		const filePath = runFilePath(sessionId);
+		const run = JSON.parse(fs.readFileSync(filePath, "utf-8")) as SubagentRun;
+		run.hostPid = hostPid;
+		fs.writeFileSync(filePath, JSON.stringify(run, null, 2), "utf-8");
+	} catch {
+		/* a run we cannot update just has a stale hostPid on record; the next restart treats it as unverifiable */
 	}
 }
 
@@ -337,6 +381,60 @@ export function updateRunNote(sessionId: string, message: string, at: string): v
 	}
 }
 
+/** Mark a durable run's record as resumed (back to running, with a timestamp recovery can show in its notice). */
+export function markRunAutoResumed(sessionId: string): void {
+	try {
+		const filePath = runFilePath(sessionId);
+		const run = JSON.parse(fs.readFileSync(filePath, "utf-8")) as SubagentRun;
+		run.status = "running";
+		run.autoResumedAt = new Date().toISOString();
+		delete run.finishedAt;
+		fs.writeFileSync(filePath, JSON.stringify(run, null, 2), "utf-8");
+	} catch {
+		/* a record we cannot update still gets resumed; only its display lags */
+	}
+}
+
+/** How long a resume claim is honoured before it is treated as abandoned (see claimRunResume). Generous: a
+ *  resumed run doing real work (compile, bash, model calls) can easily run for minutes; this only needs to be
+ *  shorter than "nobody will ever restart pi again". */
+const RESUME_CLAIM_STALE_MS = 15 * 60 * 1000;
+
+/**
+ * Claim exclusive right to auto-resume one run, so two pi windows starting at once (or a session restarting
+ * mid-/reload) cannot both resume the same durable conversation concurrently.
+ *
+ * "wx" is an atomic create-if-absent at the OS level: exactly one caller's writeFileSync succeeds when two race
+ * for the same path, the rest throw EEXIST. The lock is per run id and is removed once the resume attempt
+ * finishes (success or failure) by the returned release function - but a resumer that is itself killed
+ * mid-resume (the exact failure mode this whole feature exists to recover from) never calls that release, so a
+ * claim older than RESUME_CLAIM_STALE_MS is treated as abandoned and reclaimed rather than blocking that run
+ * from ever being resumed again.
+ */
+export function claimRunResume(sessionId: string): (() => void) | null {
+	const dir = path.join(getRunsDir(), ".resume-claims");
+	const claimPath = path.join(dir, `${sessionId}.claim`);
+	try {
+		fs.mkdirSync(dir, { recursive: true });
+		try {
+			const age = Date.now() - fs.statSync(claimPath).mtimeMs;
+			if (age > RESUME_CLAIM_STALE_MS) fs.unlinkSync(claimPath);
+		} catch {
+			/* no existing claim, or it vanished between stat and unlink - either way, proceed to create one */
+		}
+		fs.writeFileSync(claimPath, `${process.pid} ${new Date().toISOString()}`, { flag: "wx" });
+	} catch {
+		return null;
+	}
+	return () => {
+		try {
+			fs.unlinkSync(claimPath);
+		} catch {
+			/* already gone */
+		}
+	};
+}
+
 /**
  * Find a run's own session transcript file under sessionDir (named <timestamp>_<sessionId>.jsonl by pi's session
  * storage) and, if present, its last write time and a one-line summary of the last tool call seen in it. Used
@@ -394,6 +492,23 @@ export function lastSessionActivity(
 	}
 
 	return { lastActivityAt, lastToolCall };
+}
+
+/**
+ * Record a durable run's Claude Code transcript id once the provider reports it.
+ *
+ * Fired well after `recordRun`, off the SDK provider's `onSessionId` callback, so this only ever updates an
+ * existing record rather than racing to create one.
+ */
+export function updateRunClaudeSessionId(sessionId: string, claudeSessionId: string): void {
+	try {
+		const filePath = runFilePath(sessionId);
+		const run = JSON.parse(fs.readFileSync(filePath, "utf-8")) as SubagentRun;
+		run.claudeSessionId = claudeSessionId;
+		fs.writeFileSync(filePath, JSON.stringify(run, null, 2), "utf-8");
+	} catch {
+		/* a run we cannot update is still resumable through pi-durable's own history */
+	}
 }
 
 /** All recorded runs, newest first. */

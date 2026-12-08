@@ -26,7 +26,7 @@ function el(tag, cls, text) {
 }
 
 // Windows drive path, ~-relative path, or UNC path. Stops at whitespace/quotes/brackets so a
-// path embedded in a sentence or list doesn't swallow a trailing period, comma or bracket.
+// path embedded in a sentence or list doesn't swallow trailing punctuation.
 const LOCAL_PATH_RE = /(?:[A-Za-z]:\\|~[\\/]|\\\\(?=[^\s\\]))[^\s`"'()[\],;]*/g;
 function mkPathLink(text) {
 	const a = document.createElement("a");
@@ -144,7 +144,7 @@ function formatMb(bytes) {
 }
 
 /**
- * Mount the chat widget into `root`. `baseUrl` is the host's origin (e.g. "http://127.0.0.1:7790"),
+ * Mount the chat widget into `root`. `baseUrl` is the host's base URL ("/chat" through the supervisor's public port, its origin such as "http://127.0.0.1:7790" standalone),
  * used for every API call so this works whether the page is same-origin (the host's own page) or
  * cross-origin (the canvas drawer). `isPopout` controls whether this view claims the pop-out slot
  * and whether it shows the pop-out/float controls.
@@ -224,6 +224,14 @@ export function mountChat(opts) {
 	});
 
 	const transcriptEl = el("div", "chat-transcript");
+	// stopPropagation: the canvas page has its own document-level lightbox for img.hub-img,
+	// and we want exactly one overlay.
+	transcriptEl.addEventListener("click", (ev) => {
+		const img = ev.target instanceof Element ? ev.target.closest("img.hub-img") : null;
+		if (!img) return;
+		ev.stopPropagation();
+		openImageOverlay(img.src, img.alt);
+	});
 	transcriptEl.setAttribute("aria-live", "polite");
 	// Always the first child of transcriptEl: paging loads earlier messages in just above it.
 	const earlierRow = el("div", "chat-earlier-row");
@@ -290,17 +298,25 @@ export function mountChat(opts) {
 	imageOverlayRoot.hidden = true;
 	const imageOverlayImg = document.createElement("img");
 	imageOverlayImg.className = "chat-image-overlay-img";
-	imageOverlayRoot.appendChild(imageOverlayImg);
+	const imageOverlayCaption = el("div", "chat-image-overlay-caption");
+	imageOverlayRoot.append(imageOverlayImg, imageOverlayCaption);
 	imageOverlayRoot.addEventListener("click", () => closeImageOverlay());
 	document.body.appendChild(imageOverlayRoot);
-	function openImageOverlay(src) {
+	function openImageOverlay(src, caption) {
 		imageOverlayImg.src = src;
+		imageOverlayCaption.textContent = caption || "";
+		imageOverlayCaption.hidden = !caption;
 		imageOverlayRoot.hidden = false;
 	}
 	function closeImageOverlay() {
 		imageOverlayRoot.hidden = true;
 		imageOverlayImg.src = "";
+		imageOverlayCaption.textContent = "";
 	}
+	function onOverlayKey(ev) {
+		if (ev.key === "Escape" && !imageOverlayRoot.hidden) closeImageOverlay();
+	}
+	document.addEventListener("keydown", onOverlayKey);
 	function renderImagesRow(images) {
 		const row = el("div", "chat-msg-images");
 		for (const image of images) {
@@ -431,7 +447,7 @@ export function mountChat(opts) {
 	}
 
 	// Local file paths (linkified in setMarkdown above) open on this PC via the host. Off-site
-	// http(s) links go through the same endpoint so they open in the default browser instead
+	// http(s) links go through the same endpoint so they open in the user's default browser instead
 	// of whichever window is hosting this widget (the canvas drawer sits inside a Chrome --app
 	// window; the host's own page has no browser chrome of its own either).
 	function onDocClick(ev) {
@@ -441,9 +457,7 @@ export function mountChat(opts) {
 		const pathLink = target.closest("a.local-path");
 		if (pathLink) {
 			ev.preventDefault();
-			api("/api/open", { method: "POST", body: JSON.stringify({ path: pathLink.dataset.path }) }).catch((e) =>
-				toast(`can't open: ${e.message}`, "error"),
-			);
+			openOrDownload(pathLink.dataset.path);
 			return;
 		}
 		const a = target.closest("a[href]");
@@ -457,6 +471,23 @@ export function mountChat(opts) {
 		if (url.protocol !== "http:" && url.protocol !== "https:") return;
 		ev.preventDefault();
 		api("/api/open", { method: "POST", body: JSON.stringify({ url: url.href }) }).catch(() => window.open(url.href, "_blank", "noopener"));
+	}
+	// A file is downloaded through the host, so it reaches whichever browser clicked it (the board
+	// over HTTPS, a phone); a folder still opens in Explorer on the host's own machine.
+	async function openOrDownload(p) {
+		const q = `/api/file?path=${encodeURIComponent(p)}`;
+		try {
+			const info = await api(`${q}&check=1`);
+			if (!info.isDirectory) {
+				// A navigation, not a scripted <a download> click: Firefox drops the latter once the
+				// click's activation has passed the await above. The attachment header keeps the page.
+				window.location.assign(apiUrl(q));
+				return;
+			}
+		} catch (e) {
+			if (!/not shareable/.test(e.message)) return toast(`can't download: ${e.message}`, "error");
+		}
+		api("/api/open", { method: "POST", body: JSON.stringify({ path: p }) }).catch((e) => toast(`can't open: ${e.message}`, "error"));
 	}
 	document.addEventListener("click", onDocClick, true);
 
@@ -497,6 +528,36 @@ export function mountChat(opts) {
 			resultSection.appendChild(pre);
 		}
 		return pre;
+	}
+
+	// Thumbnails sit between the head and the lazy body so they stay visible while the block is collapsed.
+	const IMAGE_SRC_RE = /^\/images\/[0-9a-f]{64}\.(png|jpg|gif|webp)$/;
+	function setToolImages(block, name, result) {
+		if (block.imagesRow) {
+			block.imagesRow.remove();
+			block.imagesRow = null;
+		}
+		if (name !== "canvas_image" && name !== "canvas_screenshot") return;
+		const list = result && result.details && result.details.images;
+		if (!Array.isArray(list)) return;
+		const row = el("div", "chat-tool-images");
+		for (const item of list) {
+			if (!item || typeof item.src !== "string" || !IMAGE_SRC_RE.test(item.src)) continue;
+			const caption = typeof item.caption === "string" ? item.caption : "";
+			const fig = el("figure", "chat-tool-figure");
+			const img = document.createElement("img");
+			img.className = "hub-img";
+			img.src = item.src;
+			img.alt = caption;
+			img.title = caption;
+			img.loading = "lazy";
+			fig.appendChild(img);
+			if (caption) fig.appendChild(el("figcaption", null, caption));
+			row.appendChild(fig);
+		}
+		if (row.childElementCount === 0) return;
+		block.imagesRow = row;
+		block.firstChild.after(row);
 	}
 
 	// `opts.live` marks a block created from a streaming event (thinking_start / tool_execution_start):
@@ -551,6 +612,7 @@ export function mountChat(opts) {
 			block.classList.add("open", "chat-block-live");
 			buildBody();
 		}
+		setToolImages(block, name, result);
 		return block;
 	}
 
@@ -617,6 +679,14 @@ export function mountChat(opts) {
 		for (const m of messages) {
 			if (m.role === "toolResult" && m.toolCallId) map.set(m.toolCallId, m);
 		}
+		// Results whose toolCall is in the same window render inside that call's block only.
+		map.folded = new Set();
+		for (const m of messages) {
+			if (m.role !== "assistant" || !Array.isArray(m.content)) continue;
+			for (const b of m.content) {
+				if (b && b.type === "toolCall" && map.has(b.id)) map.folded.add(b.id);
+			}
+		}
 		return map;
 	}
 
@@ -660,8 +730,9 @@ export function mountChat(opts) {
 			return nodes;
 		}
 		if (m.role === "toolResult") {
-			// Normally folded into the owning assistant message's toolCall block above; this is
-			// only reached for a toolResult with no matching toolCall in the loaded window.
+			// Normally folded into the owning assistant message's toolCall block above; rendered on
+			// its own only when there is no matching toolCall in the loaded window.
+			if (resultMap.folded && resultMap.folded.has(m.toolCallId)) return [];
 			return [renderToolBlock(m.toolName ?? "tool", undefined, m, m.isError, false)];
 		}
 		if (m.role === "bashExecution") {
@@ -690,8 +761,14 @@ export function mountChat(opts) {
 		const nodes = renderStaticMessage(m, resultMap);
 		if (nodes.length === 0) return null;
 		const group = el("div", "chat-msg-group");
+		setAnchor(group, m);
 		for (const node of nodes) group.appendChild(node);
 		return group;
+	}
+	// Stable id for jump links: "<role>:<epoch ms>", the same string the canvas stores as a
+	// to-do's sourceMessageId. A message without a timestamp (a local echo) gets none yet.
+	function setAnchor(group, m) {
+		if (m && m.role && m.timestamp != null) group.dataset.anchor = `${m.role}:${m.timestamp}`;
 	}
 	function isCounted(m) {
 		return m.role === "user" || m.role === "assistant";
@@ -749,6 +826,62 @@ export function mountChat(opts) {
 			if (isCounted(m)) loadedCount++;
 		}
 		scrollToBottom();
+		firstInitRendered = true;
+		resolveReady();
+		if (pendingJump) {
+			const a = pendingJump;
+			pendingJump = null;
+			jumpTo(a);
+		}
+	}
+
+	// ---------- jump to a message ----------
+
+	let firstInitRendered = false;
+	let pendingJump = null;
+	let resolveReady;
+	const ready = new Promise((resolve) => {
+		resolveReady = resolve;
+	});
+	const JUMP_FUZZ_MS = 5000;
+	let jumpHlTimer = null;
+
+	function findAnchor(anchor, role, ts) {
+		const groups = transcriptEl.querySelectorAll(".chat-msg-group[data-anchor]");
+		let best = null;
+		let bestDiff = Infinity;
+		for (const g of groups) {
+			const a = g.dataset.anchor;
+			if (a === anchor) return g;
+			if (!a.startsWith(`${role}:`)) continue;
+			const diff = Math.abs(Number(a.slice(role.length + 1)) - ts);
+			if (diff <= JUMP_FUZZ_MS && diff < bestDiff) {
+				best = g;
+				bestDiff = diff;
+			}
+		}
+		return best;
+	}
+	async function jumpTo(anchor) {
+		if (!firstInitRendered) {
+			pendingJump = anchor;
+			return;
+		}
+		const m = /^([^:]+):(\d+)$/.exec(String(anchor || ""));
+		let target = m ? findAnchor(anchor, m[1], Number(m[2])) : null;
+		if (m && !target && hasMoreEarlier) {
+			await loadEarlier(true);
+			target = findAnchor(anchor, m[1], Number(m[2]));
+		}
+		if (!target) {
+			toast("That message isn't in this chat session any more.");
+			return;
+		}
+		target.scrollIntoView({ block: "center" });
+		for (const old of transcriptEl.querySelectorAll(".chat-jump-hl")) old.classList.remove("chat-jump-hl");
+		target.classList.add("chat-jump-hl");
+		clearTimeout(jumpHlTimer);
+		jumpHlTimer = setTimeout(() => target.classList.remove("chat-jump-hl"), 2500);
 	}
 
 	// Fetches an earlier page and prepends it above whatever is currently loaded, preserving scroll
@@ -925,6 +1058,7 @@ export function mountChat(opts) {
 		// A live block's body is always built already (it starts open), but guard anyway in case
 		// that ever changes.
 		if (block.resultSection) block.resultPre = renderResultBody(block.resultSection, event.result, event.isError, false);
+		setToolImages(block, block.nameSpan ? block.nameSpan.textContent : "", event.result);
 	}
 	const seenCustomKeys = new Set();
 	// Safety net: reconcile the live-streamed text blocks against the finalized message before
@@ -946,8 +1080,14 @@ export function mountChat(opts) {
 		resetLiveAssistant();
 		const m = event && event.message;
 		if (m && m.role === "assistant" && currentAssistantGroup) {
+			setAnchor(currentAssistantGroup, m);
 			addLiveCountedGroup(currentAssistantGroup);
 			currentAssistantGroup = null;
+		}
+		if (m && m.role === "user" && m.timestamp != null) {
+			// The local echo from doSend has no timestamp until the server confirms the message.
+			const pending = transcriptEl.querySelectorAll(".chat-msg-group[data-local-user]:not([data-anchor])");
+			if (pending.length > 0) setAnchor(pending[pending.length - 1], m);
 		}
 		if (m && m.role === "custom") {
 			if (m.display === false) return;
@@ -957,6 +1097,7 @@ export function mountChat(opts) {
 			if (seenCustomKeys.has(key)) return;
 			seenCustomKeys.add(key);
 			const group = el("div", "chat-msg-group");
+			setAnchor(group, m);
 			group.appendChild(renderCustomCard(m.customType, m.content));
 			transcriptEl.appendChild(group);
 			addLiveUncountedGroup(group);
@@ -1121,6 +1262,7 @@ export function mountChat(opts) {
 		agentsContainer.hidden = false;
 		agents.open(JSON.parse(ev.data).id);
 	});
+	source.addEventListener("jump_to", (ev) => jumpTo(JSON.parse(ev.data).anchor));
 	source.addEventListener("message_update", (ev) => handleMessageUpdate(JSON.parse(ev.data)));
 	source.addEventListener("tool_execution_start", (ev) => handleToolExecutionStart(JSON.parse(ev.data)));
 	source.addEventListener("tool_execution_end", (ev) => handleToolExecutionEnd(JSON.parse(ev.data)));
@@ -1234,33 +1376,90 @@ export function mountChat(opts) {
 		})
 		.catch(() => {});
 
+	// Slash-command list, as in pi's TUI: Up/Down move the highlight, Tab completes it, Enter
+	// completes while the typed text is only part of a name (and sends once it is a whole one),
+	// Esc closes the list. "/stand" also finds "/skill:standup".
+	let acMatches = [];
+	let acIndex = 0;
+	function closeAutocomplete() {
+		autocompleteEl.hidden = true;
+		acMatches = [];
+	}
+	function acceptAutocomplete(c) {
+		inputEl.value = `/${c.name} `;
+		autoGrowInput();
+		closeAutocomplete();
+		inputEl.focus();
+	}
+	function highlightAutocomplete(i) {
+		acIndex = (i + acMatches.length) % acMatches.length;
+		autocompleteEl.querySelectorAll(".chat-autocomplete-item").forEach((node, n) => {
+			node.classList.toggle("selected", n === acIndex);
+			if (n === acIndex) node.scrollIntoView({ block: "nearest" });
+		});
+	}
 	function updateAutocomplete() {
 		const value = inputEl.value;
-		if (!value.startsWith("/") || value.includes(" ")) {
-			autocompleteEl.hidden = true;
+		if (!value.startsWith("/") || /\s/.test(value)) {
+			closeAutocomplete();
 			return;
 		}
 		const prefix = value.slice(1).toLowerCase();
-		const matches = commands.filter((c) => c.name.toLowerCase().startsWith(prefix));
+		const matches = commands.filter((c) => {
+			const name = c.name.toLowerCase();
+			return name.startsWith(prefix) || (name.startsWith("skill:") && name.slice(6).startsWith(prefix));
+		});
 		if (matches.length === 0) {
-			autocompleteEl.hidden = true;
+			closeAutocomplete();
 			return;
 		}
+		const keep = acMatches[acIndex]?.name;
+		acMatches = matches;
 		autocompleteEl.innerHTML = "";
 		for (const c of matches) {
-			const item = el("div", "chat-autocomplete-item", c.description ? `/${c.name} \u2014 ${c.description}` : `/${c.name}`);
-			item.addEventListener("click", () => {
-				inputEl.value = `/${c.name} `;
-				autoGrowInput();
-				autocompleteEl.hidden = true;
-				inputEl.focus();
+			const item = el("div", "chat-autocomplete-item");
+			item.append(el("span", "chat-autocomplete-name", `/${c.name}`));
+			if (c.description) item.append(el("span", "chat-autocomplete-desc", c.description));
+			item.title = c.description || "";
+			// mousedown, not click: keep the focus in the composer.
+			item.addEventListener("mousedown", (ev) => {
+				ev.preventDefault();
+				acceptAutocomplete(c);
 			});
 			autocompleteEl.appendChild(item);
 		}
 		autocompleteEl.hidden = false;
+		const kept = matches.findIndex((c) => c.name === keep);
+		highlightAutocomplete(kept >= 0 ? kept : 0);
 	}
 	inputEl.addEventListener("input", updateAutocomplete);
+	inputEl.addEventListener("blur", closeAutocomplete);
 	inputEl.addEventListener("keydown", (ev) => {
+		if (!autocompleteEl.hidden && acMatches.length > 0 && !ev.isComposing) {
+			if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+				ev.preventDefault();
+				highlightAutocomplete(acIndex + (ev.key === "ArrowDown" ? 1 : -1));
+				return;
+			}
+			if (ev.key === "Tab" && !ev.shiftKey) {
+				ev.preventDefault();
+				acceptAutocomplete(acMatches[acIndex]);
+				return;
+			}
+			if (ev.key === "Escape") {
+				ev.preventDefault();
+				closeAutocomplete();
+				return;
+			}
+			if (ev.key === "Enter" && !ev.shiftKey) {
+				const typed = inputEl.value.slice(1);
+				if (!commands.some((c) => c.name === typed)) {
+					ev.preventDefault();
+					acceptAutocomplete(acMatches[acIndex]);
+					return;
+				}
+			}
+		}
 		if (ev.key === "Enter" && !ev.shiftKey) {
 			ev.preventDefault();
 			if (isIdle) {
@@ -1310,7 +1509,7 @@ export function mountChat(opts) {
 		draft = "";
 		inputEl.value = "";
 		autoGrowInput();
-		autocompleteEl.hidden = true;
+		closeAutocomplete();
 		pendingImages = [];
 		renderPendingImages();
 
@@ -1323,6 +1522,7 @@ export function mountChat(opts) {
 			return;
 		}
 		const group = el("div", "chat-msg-group");
+		group.dataset.localUser = "1";
 		if (text.trim().length > 0) {
 			const bubble = el("div", "chat-msg chat-msg-user");
 			setMarkdown(bubble, text);
@@ -1385,11 +1585,19 @@ export function mountChat(opts) {
 
 	return {
 		setContext,
+		jumpTo,
+		openAgent(id) {
+			agentsContainer.hidden = false;
+			agents.open(id);
+		},
+		ready,
 		destroy() {
+			clearTimeout(jumpHlTimer);
 			source.close();
 			document.removeEventListener("click", onDocClick, true);
 			modalRoot.remove();
 			imageOverlayRoot.remove();
+			document.removeEventListener("keydown", onOverlayKey);
 			if (toastStack) toastStack.remove();
 		},
 	};

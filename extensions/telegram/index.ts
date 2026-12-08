@@ -1006,7 +1006,7 @@ export default function (pi: ExtensionAPI) {
 	 * the bridge is connected and paired, send its final assistant text to the
 	 * paired DM so the conversation can continue from either place.
 	 */
-	/** Last time the user typed in this terminal (pi "input" event, source "interactive"). */
+	/** Last time the user typed at the desk (pi "input" event from the terminal or Workhub web, not an extension). */
 	let lastTerminalInputAt = Date.now();
 	/** Last time a message arrived from the paired Telegram user. */
 	let lastTelegramInputAt = 0;
@@ -1017,9 +1017,24 @@ export default function (pi: ExtensionAPI) {
 		return m ? "auto" : "off";
 	}
 
+	/**
+	 * Local patch. Session 0 is the non-interactive services session: there is no desktop
+	 * to lock, and the console's LogonUI.exe says nothing about whether the user is away.
+	 * Asked once per process via tasklist (Session# is the fourth CSV column).
+	 */
+	let inServicesSession: Promise<boolean> | undefined;
+	function runsInServicesSession(): Promise<boolean> {
+		inServicesSession ??= new Promise((resolve) => {
+			execFile("tasklist", ["/FI", `PID eq ${process.pid}`, "/NH", "/FO", "CSV"], { timeout: 3000 }, (err, stdout) => {
+				resolve(!err && /^"[^"]*","\d+","[^"]*","0",/m.test(stdout));
+			});
+		});
+		return inServicesSession;
+	}
+
 	/** Windows shows LogonUI.exe while the session is locked. Cheap (~60ms), no compile step. */
-	function isWorkstationLocked(): Promise<boolean> {
-		if (process.platform !== "win32") return Promise.resolve(false);
+	async function isWorkstationLocked(): Promise<boolean> {
+		if (process.platform !== "win32" || (await runsInServicesSession())) return false;
 		return new Promise((resolve) => {
 			execFile("tasklist", ["/FI", "IMAGENAME eq LogonUI.exe", "/NH"], { timeout: 3000 }, (err, stdout) => {
 				resolve(!err && /LogonUI\.exe/i.test(stdout));
@@ -1028,9 +1043,11 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	/**
-	 * Local patch. "Away" means the reply would not be seen on the terminal:
-	 * the workstation is locked, the user's last word came from the phone, or
-	 * nothing has been typed here for mirrorQuietMinutes. Windows idle time is
+	 * Local patch. "Away" means the reply would not be seen at the desk: the
+	 * user's last word came from the phone, nothing has been typed in the
+	 * terminal or the Workhub web page for mirrorQuietMinutes, or the
+	 * workstation is locked. The lock check is skipped when pi runs in session 0
+	 * (a service host), where LogonUI.exe is always up. Windows idle time is
 	 * deliberately not used: Stay-Green.ps1 injects synthetic input that resets it.
 	 */
 	async function userLooksAway(): Promise<boolean> {
@@ -1209,9 +1226,10 @@ export default function (pi: ExtensionAPI) {
 	// The guidance is static, so it lives in ~/.pi/agent/AGENTS.md instead, and the
 	// "[telegram]" prefix on the user message already marks the origin.
 
-	// Typing in this terminal means the user is at the desk and sees replies here.
+	// Typing in this terminal or the Workhub web page means the user is at the desk and
+	// sees replies there. Extension input (Telegram turns, background results) does not count.
 	pi.on("input", async (event) => {
-		if (event.source === "interactive") lastTerminalInputAt = Date.now();
+		if (event.source !== "extension") lastTerminalInputAt = Date.now();
 		return { action: "continue" };
 	});
 

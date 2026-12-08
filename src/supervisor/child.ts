@@ -149,7 +149,7 @@ export class ChildManager {
 		return new Promise((resolve) => {
 			const child = spawn(process.execPath, [path.join(this.cfg.repoDir, "scripts", "setup-agent-dir.ts")], {
 				cwd: this.cfg.repoDir,
-				env: { ...process.env, WORKHUB_AGENT_DIR: this.cfg.agentDir, PI_CODING_AGENT_DIR: this.cfg.agentDir },
+				env: { ...process.env, WORKHUB_AGENT_DIR: this.cfg.agentDir },
 				windowsHide: true,
 				stdio: ["ignore", "pipe", "pipe"],
 			});

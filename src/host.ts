@@ -1,5 +1,3 @@
-import * as fs from "node:fs";
-import * as path from "node:path";
 import { AGENT_DIR, CHAT_PORT } from "./env.ts";
 import { EventBus } from "./bus.ts";
 import { EXCLUDED_EXTENSIONS } from "./excludes.ts";
@@ -26,21 +24,16 @@ console.log(`workhub: session ${sessionHost.session.sessionFile ?? "(in-memory)"
 let draining = false;
 const server = await startHostServer({ sessionHost, bus, port: CHAT_PORT, isDraining: () => draining });
 console.log(`workhub: chat on ${server.url}`);
-// Canvas writes its token file at startup; the link carries it so it can be opened directly.
-const canvasTokenFile = path.join(process.env.PI_CANVAS_DIR!, "token");
-const canvasToken = fs.existsSync(canvasTokenFile) ? fs.readFileSync(canvasTokenFile, "utf8").trim() : "";
-console.log(
-	`workhub: canvas on http://127.0.0.1:${process.env.PI_CANVAS_PORT}/${canvasToken ? `?t=${canvasToken}` : ` (no token file at ${canvasTokenFile})`}`,
-);
+console.log(`workhub: canvas on http://127.0.0.1:${process.env.PI_CANVAS_PORT}/`);
 
 // Open Workhub as a chromeless app window (Chrome/Edge --app) through the canvas extension's own
 // /api/popout, the same path canvas_open uses. --no-open or WORKHUB_NO_OPEN=1 skips it.
-if (canvasToken && !process.argv.includes("--no-open") && process.env.WORKHUB_NO_OPEN !== "1") {
+if (!process.argv.includes("--no-open") && process.env.WORKHUB_NO_OPEN !== "1") {
 	const origin = `http://127.0.0.1:${process.env.PI_CANVAS_PORT}`;
 	try {
 		const res = await fetch(`${origin}/api/popout`, {
 			method: "POST",
-			headers: { "X-Canvas-Token": canvasToken, "Content-Type": "application/json", Origin: origin },
+			headers: { "Content-Type": "application/json", Origin: origin },
 			body: JSON.stringify({ pane: "hub" }),
 		});
 		const data = (await res.json()) as { ok?: boolean; launcher?: string };
@@ -54,9 +47,9 @@ if (canvasToken && !process.argv.includes("--no-open") && process.env.WORKHUB_NO
 // restart reopens it, wait for idle on "drain", and exit cleanly on "shutdown".
 if (process.send) {
 	// The canvas extension logs a failed bind and carries on; supervised, a host without its canvas
-	// exits instead, so the supervisor's backoff retries it. Canvas answers a tokenless request with 401.
+	// exits instead, so the supervisor's backoff retries it.
 	const canvasUp = await fetch(`http://127.0.0.1:${process.env.PI_CANVAS_PORT}/`, { signal: AbortSignal.timeout(5000) })
-		.then((r) => r.status === 401)
+		.then((r) => r.status === 200)
 		.catch(() => false);
 	if (!canvasUp) {
 		console.error(`workhub: canvas is not answering on ${process.env.PI_CANVAS_PORT}; exiting`);

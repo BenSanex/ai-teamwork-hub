@@ -3,15 +3,15 @@
  *
  * Why this exists: pi runs on the pi-claude-bridge provider, which starts
  * Claude Code with an empty built-in tool list (tools: []), so Claude's
- * native WebSearch/WebFetch are unreachable from pi (see
+ * native WebSearch/WebFetch are unreachable from pi since 2026-10-02 (see
  * pi-claude-bridge/src/index.ts). This extension recovers them by spawning a
  * short, isolated headless Claude Agent SDK query per call that is allowed to
  * use ONLY WebSearch/WebFetch, with no MCP servers, no session persistence,
  * and no project settings. Because it lives in our own extensions/ folder
  * (not inside pi-claude-bridge), bridge updates cannot silently remove it.
  *
- * To change the model: edit claude-web.json (created on first run in the
- * agent dir, PI_CODING_AGENT_DIR) and set "model",
+ * To change the model: edit claude-web.json (created on first run next to
+ * this file's agent dir, i.e. ~/.pi/agent/claude-web.json) and set "model",
  * or edit DEFAULT_CONFIG.model below.
  *
  * Invocation path: this imports @anthropic-ai/claude-agent-sdk directly by
@@ -20,7 +20,7 @@
  * resolution (see pi-coding-agent/dist/core/extensions/loader.js) only
  * aliases pi's own packages and typebox, so a bare `import` of the SDK would
  * fail to resolve. The SDK package lives alongside pi-claude-bridge under
- * <agent dir>/npm/node_modules, which we locate via getAgentDir().
+ * ~/.pi/agent/npm/node_modules, which we locate via getAgentDir().
  */
 
 import * as fs from "node:fs";

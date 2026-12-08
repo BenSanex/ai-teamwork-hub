@@ -6,12 +6,16 @@
  * Root session only (depth 0), and only when there is a UI to post the alert into - a headless
  * `pi -p` run has nothing to receive it and no business keeping a timer alive.
  *
- * Progress signal: a run's own session transcript's mtime/last tool call (lastSessionActivity,
- * read from the .jsonl file - the same source restart recovery already uses).
+ * Progress signal:
+ *   - a process run (runner default "spawned"): its own session transcript's mtime/last tool
+ *     call (lastSessionActivity, read from the .jsonl file - the same source restart recovery
+ *     already uses).
+ *   - a durable run: the latest task/entry for its conversation in durable/runs.sqlite, opened
+ *     read-only (see pure.ts's durableProgress). Never written to.
  *
  * A run can declare an expected quiet period with the `expect_wait` tool (extensions/subagent
- * registers it); the watchdog skips the stall check for that run until the declared deadline
- * passes.
+ * and extensions/durable-subagent both register it); the watchdog skips the stall check for
+ * that run until the declared deadline passes.
  *
  * Delivery is the same mailbox postNote()/watchMailbox() channel extensions/subagent's
  * background-result delivery uses (kind: "watchdog"), so it survives a /reload of the root
@@ -25,7 +29,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { postNote, type MailboxNote } from "../subagent/mailbox.ts";
 import { isProcessAlive, isProcessAliveBySessionId, lastSessionActivity, listTreeRuns, type SubagentRun } from "../subagent/sessions.ts";
-import { evaluateRun, seedState, TOOL_CALL_MAX_LEN, type ProgressInfo, type WatchState } from "./pure.ts";
+import { durableProgress, evaluateRun, seedState, TOOL_CALL_MAX_LEN, type ProgressInfo, type WatchState } from "./pure.ts";
 
 const DEPTH_ENV_VAR = "PI_SUBAGENT_DEPTH";
 function getCurrentDepth(): number {
@@ -67,12 +71,20 @@ function deliverAlert(run: SubagentRun, text: string): void {
 }
 
 function progressFor(run: SubagentRun): ProgressInfo {
+	if (run.runner === "durable") {
+		const conversationId = Number(run.sessionId);
+		if (!Number.isFinite(conversationId)) return {};
+		return durableProgress(run.sessionDir, conversationId);
+	}
 	return lastSessionActivity(run.sessionDir, run.sessionId, TOOL_CALL_MAX_LEN);
 }
 
-/** True when a run's OS process (or, lacking a recorded pid, its session id on some process's
- *  command line) is confirmed gone. "unverified" is never treated as dead. */
+/** True when a process run's OS process (or, lacking a recorded pid, its session id on some
+ *  process's command line) is confirmed gone. A durable run has no OS child process of its own
+ *  to check here - its host pi process dying is a different failure, already covered by restart
+ *  recovery's own notice, not this check. "unverified" is never treated as dead. */
 function isConfirmedDead(run: SubagentRun): boolean {
+	if (run.runner === "durable") return false;
 	if (run.pid !== undefined) return !isProcessAlive(run.pid);
 	return isProcessAliveBySessionId(run.sessionId) === "dead";
 }

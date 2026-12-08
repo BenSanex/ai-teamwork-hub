@@ -11,18 +11,17 @@
  * extension loader. canvas/state.ts (and therefore this module) is also loaded by the plain-node
  * test harness (see test/harness.ts's own header comment), so the handful of helpers actually
  * needed - the agent dir env var, a run record's shape, and the pid liveness check - are
- * reimplemented minimally here instead.
+ * reimplemented minimally here instead, the same split extensions/watchdog/pure.ts uses for the
+ * same reason.
  *
- * Liveness staleness (stalled) reads extensions/watchdog's per-run progress clock, published on
- * globalThis under Symbol.for("watchdog.run-state"), the same no-import registry pattern
- * sessions.ts's ROOT_ID uses; with watchdog excluded, a run's startedAt stands in.
+ * Liveness staleness (stalled) reuses extensions/watchdog's own per-run progress clock via the
+ * same globalThis Symbol.for registry pattern sessions.ts's ROOT_ID and extensions/subagent's
+ * tree monitor use - no import cycle, no hard dependency either way.
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-
-// Same value as watchdog/pure.ts's STALL_THRESHOLD_MS; not imported, so excluding watchdog cannot break the canvas.
-const STALL_THRESHOLD_MS = 15 * 60 * 1000;
+import { STALL_THRESHOLD_MS } from "../watchdog/pure.ts";
 
 export type AgentStatus = "running" | "lost" | "done" | "failed" | "interrupted";
 
@@ -53,6 +52,7 @@ interface RunRecord {
 	status: "running" | "done" | "failed" | "interrupted";
 	finishedAt?: string;
 	parentRunId: string | null;
+	runner?: "spawned" | "durable";
 	model?: string;
 	pid?: number;
 	lastActivityAt?: string;
@@ -128,14 +128,16 @@ function watchdogLastProgressMs(sessionId: string): number | undefined {
 }
 
 function isStalled(run: RunRecord, nowMs: number): boolean {
-	if (run.status !== "running") return false;
+	if (run.status !== "running" || run.runner === "durable") return false;
 	const lastProgressMs = watchdogLastProgressMs(run.sessionId) ?? Date.parse(run.startedAt);
 	return Number.isFinite(lastProgressMs) && nowMs - lastProgressMs >= STALL_THRESHOLD_MS;
 }
 
-/** A "running" record whose OS process has died is shown as lost, never as running. */
+/** A "running" record whose OS process has died is shown as lost, never as running - the same
+ *  check extensions/watchdog uses to notice a dead process before the next restart recovery pass. */
 function effectiveStatus(run: RunRecord): AgentStatus {
 	if (run.status !== "running") return run.status;
+	if (run.runner === "durable") return "running"; // no OS child process of its own to check
 	if (run.pid !== undefined && !isProcessAlive(run.pid)) return "lost";
 	return "running";
 }

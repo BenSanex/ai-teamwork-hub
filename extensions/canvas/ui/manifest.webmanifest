@@ -1,7 +1,7 @@
 {
   "name": "Workhub",
   "short_name": "Workhub",
-  "start_url": "/?t=__TOKEN__",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "display_override": ["window-controls-overlay", "standalone"],

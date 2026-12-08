@@ -3,7 +3,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawn } from "node:child_process";
-import { canvasTokenFile, lockFile, loadConfig, logFile } from "./supervisor/config.ts";
+import { adminTokenFile, lockFile, loadConfig, logFile } from "./supervisor/config.ts";
 
 const argv = process.argv.slice(3);
 const cfg = loadConfig(argv);
@@ -24,15 +24,6 @@ const hasExplicitPort = argv.includes("--port") || typeof process.env.WORKHUB_PO
 const resolvedPort = hasExplicitPort ? cfg.publicPort : (lockFilePort() ?? cfg.publicPort);
 const baseUrl = `http://127.0.0.1:${resolvedPort}`;
 
-function readToken(): string | null {
-	try {
-		const raw = fs.readFileSync(canvasTokenFile(cfg.agentDir), "utf8").trim();
-		return /^[0-9a-f]{64}$/.test(raw) ? raw : null;
-	} catch {
-		return null;
-	}
-}
-
 async function health(): Promise<{ ok: boolean; child: { state: string; generation: number } } | null> {
 	try {
 		const res = await fetch(`${baseUrl}/health`, { signal: AbortSignal.timeout(2000) });
@@ -43,12 +34,20 @@ async function health(): Promise<{ ok: boolean; child: { state: string; generati
 	}
 }
 
+/** The supervisor writes a fresh token on every start; the CLI has no Origin, so this is how it proves it is local. */
+function adminTokenHeader(): Record<string, string> {
+	try {
+		const token = fs.readFileSync(adminTokenFile(cfg.agentDir), "utf8").trim();
+		return token ? { "X-Workhub-Admin-Token": token } : {};
+	} catch {
+		return {};
+	}
+}
+
 async function adminPost(pathname: string, body: unknown = {}): Promise<Response> {
-	const token = readToken();
-	if (!token) throw new Error(`no canvas token found at ${canvasTokenFile(cfg.agentDir)}; is workhub running?`);
 	const res = await fetch(`${baseUrl}${pathname}`, {
 		method: "POST",
-		headers: { "X-Workhub-Token": token, "Content-Type": "application/json" },
+		headers: { "Content-Type": "application/json", ...adminTokenHeader() },
 		body: JSON.stringify(body),
 		signal: AbortSignal.timeout(10_000),
 	});
@@ -57,9 +56,7 @@ async function adminPost(pathname: string, body: unknown = {}): Promise<Response
 }
 
 async function adminGet(pathname: string): Promise<Response> {
-	const token = readToken();
-	if (!token) throw new Error(`no canvas token found at ${canvasTokenFile(cfg.agentDir)}; is workhub running?`);
-	const res = await fetch(`${baseUrl}${pathname}?t=${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(5000) });
+	const res = await fetch(`${baseUrl}${pathname}`, { signal: AbortSignal.timeout(5000) });
 	if (!res.ok) throw new Error(`${pathname}: ${res.status} ${await res.text()}`);
 	return res;
 }
@@ -100,8 +97,7 @@ async function cmdStart(args: string[]): Promise<number> {
 		console.error("workhub did not come up within 30s; check the log file");
 		return 1;
 	}
-	const token = readToken();
-	console.log(`workhub started: ${baseUrl}/${token ? `?t=${token}` : ""}`);
+	console.log(`workhub started: ${baseUrl}/`);
 	return 0;
 }
 
@@ -189,13 +185,12 @@ async function cmdStatus(): Promise<number> {
 		return 1;
 	}
 	const data = (await res.json()) as any;
-	const token = readToken();
 	console.log(`state: ${data.child.state}`);
 	console.log(`pid: ${data.child.pid ?? "-"}`);
 	console.log(`generation: ${data.child.generation}  restarts: ${data.child.restarts}`);
 	console.log(`last exit: ${data.child.lastExit ? JSON.stringify(data.child.lastExit) : "-"}`);
 	console.log(`session: ${data.child.sessionFile ?? "-"}`);
-	console.log(`url: ${baseUrl}/${token ? `?t=${token}` : ""}`);
+	console.log(`url: ${baseUrl}/`);
 	return 0;
 }
 

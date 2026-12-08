@@ -1,16 +1,16 @@
 /**
- * Budget Guard: refuses new subagent dispatches once 5-hour subscription usage crosses a
- * hard ceiling, so a long session can't blow through the whole 5h allowance mid-ticket and
- * leave nothing for the rest of the window.
+ * Budget Guard: refuses new subagent/durable dispatches once 5-hour subscription usage
+ * crosses a hard ceiling, so a long session can't blow through the whole 5h allowance
+ * mid-ticket and leave nothing for the rest of the window.
  *
- * Reads the cached usage reading through extensions/usage-limits's shared registry
+ * Reads the cached usage reading through extensions/subscription-footer's shared registry
  * (Symbol.for("pi.usage-limits")) - no import either way, same pattern as extensions/canvas's
  * feed registry and extensions/watchdog's read of it. If that extension isn't loaded, or the
  * reading is unavailable, the guard never blocks (unknown usage is not a reason to stop work).
  *
- * Exposes Symbol.for("pi.budget-guard") = { check(kind) } for extensions/subagent to call
- * before dispatching. Steering an already-running lead goes through a separate tool
- * (steer_subagent) that this guard does not touch.
+ * Exposes Symbol.for("pi.budget-guard") = { check(kind) } for extensions/subagent and
+ * extensions/durable-subagent to call before dispatching. Steering an already-running lead
+ * goes through a separate tool (steer_subagent) that this guard does not touch.
  *
  * Depth > 0 (subagent/worker processes) never fetch usage and never block: the guard is a
  * root-session-only concern, same as watchdog and canvas.
@@ -35,7 +35,7 @@ function envThreshold(name: string, fallback: number): number {
 const BUDGET_WARN = envThreshold("PI_BUDGET_WARN", 80);
 const BUDGET_BLOCK = envThreshold("PI_BUDGET_BLOCK", 92);
 
-// refresh() respects usage-limits's own shared MIN_REFRESH_MS throttle and 429 backoff;
+// refresh() respects subscription-footer's own shared MIN_REFRESH_MS throttle and 429 backoff;
 // this is just how old a cached reading may be before a guard check bothers asking for a newer
 // one. Short enough that a usage spike is caught within a couple of tool calls.
 const REFRESH_MAX_AGE_MS = 120_000;
@@ -108,7 +108,7 @@ interface BudgetCheckResult {
 
 async function checkBudget(_kind: "dispatch" | "resume"): Promise<BudgetCheckResult> {
 	const reading = await readUsage();
-	// Unknown (no usage-limits extension, no cache yet, or endpoint throttled) never blocks.
+	// Unknown (no footer extension, no cache yet, or endpoint throttled) never blocks.
 	if (!reading.available || reading.fiveHour == null) {
 		return { ok: true, fiveHour: null, resetsAt: null };
 	}
@@ -145,7 +145,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			const reading = await readUsage();
 			if (!reading.available || reading.fiveHour == null) {
-				const why = (globalThis as any)[USAGE_LIMITS_KEY] ? "no 5h usage reading yet" : "usage-limits extension not loaded";
+				const why = (globalThis as any)[USAGE_LIMITS_KEY] ? "no 5h usage reading yet" : "subscription-footer extension not loaded";
 				return text(`budget-guard: ${why}${reading.stale ? " (stale)" : ""}. WARN=${BUDGET_WARN}% BLOCK=${BUDGET_BLOCK}%`);
 			}
 			const pct = Math.round(reading.fiveHour);

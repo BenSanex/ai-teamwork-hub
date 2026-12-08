@@ -1,6 +1,10 @@
 // Run from the extension dir: node --experimental-strip-types test/unit.ts
 import assert from "node:assert/strict";
-import { evaluateRun, seedState, STALL_THRESHOLD_MS, type RunLike, type WatchState } from "../pure.ts";
+import { DatabaseSync } from "node:sqlite";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { durableProgress, evaluateRun, seedState, STALL_THRESHOLD_MS, type RunLike, type WatchState } from "../pure.ts";
 
 let failures = 0;
 function check(name: string, fn: () => void): void {
@@ -15,8 +19,8 @@ function check(name: string, fn: () => void): void {
 
 const baseRun: RunLike = {
 	sessionId: "run-1",
-	sessionName: "ABC-1-code-monkey",
-	label: "ABC-1",
+	sessionName: "TASK-1-code-monkey",
+	label: "TASK-1",
 	startedAt: new Date(Date.now() - 60_000).toISOString(),
 };
 
@@ -57,7 +61,7 @@ check("alert fires once the stall threshold is crossed, with minutes/since/tool 
 		lastToolCall: "bash(python3 - <<'EOF' ...)",
 		now,
 	});
-	assert.ok(result.alertText?.includes("ABC-1"));
+	assert.ok(result.alertText?.includes("TASK-1"));
 	assert.ok(result.alertText?.includes("no progress for 20 min"));
 	assert.ok(result.alertText?.includes(new Date(lastProgressMs).toISOString()));
 	assert.ok(result.alertText?.includes("current tool call: bash(python3"));
@@ -108,6 +112,70 @@ check("seedState falls back to Date.now() for an unparseable startedAt", () => {
 	const s = seedState({ ...baseRun, startedAt: "not-a-date" });
 	assert.ok(s.lastProgressMs >= before);
 });
+
+// ---------- durableProgress (real sqlite, read-only) ----------
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "watchdog-sqlite-test-"));
+const dbPath = path.join(tmpDir, "runs.sqlite");
+try {
+	const setup = new DatabaseSync(dbPath);
+	setup.exec(`
+		CREATE TABLE tasks (
+			id INTEGER PRIMARY KEY,
+			conversation_id INTEGER NOT NULL,
+			kind TEXT NOT NULL,
+			status TEXT NOT NULL,
+			abort_requested INTEGER NOT NULL,
+			background INTEGER NOT NULL,
+			record TEXT NOT NULL
+		);
+		CREATE TABLE entries (
+			id INTEGER PRIMARY KEY,
+			conversation_id INTEGER NOT NULL,
+			head INTEGER,
+			commit_seq INTEGER NOT NULL,
+			record TEXT NOT NULL
+		);
+	`);
+	const taskStartedAt = Date.now() - 120_000;
+	const taskEndedAt = Date.now() - 100_000;
+	setup
+		.prepare("INSERT INTO tasks (id, conversation_id, kind, status, abort_requested, background, record) VALUES (?, ?, 'pi.tool', 'running', 0, 0, ?)")
+		.run(1, 525, JSON.stringify({ id: 1, conversationId: 525, startedAt: taskStartedAt, endedAt: taskEndedAt }));
+
+	const entryTimestamp = Date.now() - 30_000;
+	const entryRecord = {
+		model: [
+			{
+				role: "assistant",
+				content: [{ type: "toolCall", name: "bash", arguments: { command: "echo hello world this is a long bash command for truncation testing".repeat(5) } }],
+				timestamp: entryTimestamp,
+			},
+		],
+	};
+	setup.prepare("INSERT INTO entries (id, conversation_id, head, commit_seq, record) VALUES (?, ?, NULL, 1, ?)").run(1, 525, JSON.stringify(entryRecord));
+	setup.close();
+
+	check("durableProgress reads the latest task/entry timestamps and truncates the tool call", () => {
+		const info = durableProgress(dbPath, 525);
+		assert.equal(info.lastActivityAt, new Date(entryTimestamp).toISOString());
+		assert.ok(info.lastToolCall?.startsWith("bash(echo hello"));
+		assert.ok((info.lastToolCall?.length ?? 0) <= "bash(".length + 200 + ")".length);
+	});
+
+	check("durableProgress on an unknown conversation id yields no signal, not a throw", () => {
+		const info = durableProgress(dbPath, 999999);
+		assert.equal(info.lastActivityAt, undefined);
+		assert.equal(info.lastToolCall, undefined);
+	});
+
+	check("durableProgress on a missing file yields no signal, not a throw", () => {
+		const info = durableProgress(path.join(tmpDir, "nope.sqlite"), 525);
+		assert.equal(info.lastActivityAt, undefined);
+		assert.equal(info.lastToolCall, undefined);
+	});
+} finally {
+	fs.rmSync(tmpDir, { recursive: true, force: true });
+}
 
 if (failures > 0) {
 	console.log(`\n${failures} FAILED`);

@@ -1,16 +1,17 @@
 import { spawn } from "node:child_process";
-import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentDir } from "./agents.ts";
+import { IMAGE_CONTENT_TYPES, IMAGE_SRC_RE, imageFileFor, type ImageExt } from "./images.ts";
 import { openLocalPath } from "./open-local.ts";
 import type { ActionResult, StateStore, Snapshot } from "./state.ts";
 
 export interface StartServerOptions {
 	stateStore: StateStore;
-	onAction: (action: unknown) => ActionResult;
+	/** Most actions resolve synchronously; a card note delivered to a running lead awaits the steer round-trip first. */
+	onAction: (action: unknown) => ActionResult | Promise<ActionResult>;
 	/** 0 = any free port. Default 7788, falling back to the next 20 ports. */
 	port?: number;
 	host?: "127.0.0.1";
@@ -20,12 +21,15 @@ export interface StartServerOptions {
 	agentsPollMs?: number;
 	/** Interval for the usage-limits poll (see "usage poll" below). Default 60000ms; tests may shorten it. */
 	usagePollMs?: number;
+	/** Directory of content-addressed images served at /images/<sha256>.<ext>. Default: none (route 404s). */
+	imagesDir?: string;
 }
 
 export interface CanvasServer {
 	url: string;
 	port: number;
-	token: string;
+	/** Sends a named SSE event to every board client; returns how many were connected. */
+	sendUi(event: string, data: unknown): number;
 	close(): Promise<void>;
 }
 
@@ -35,18 +39,139 @@ const MAX_BODY = 64 * 1024;
 const MAX_SSE_CLIENTS = 20;
 const PING_MS = 20_000;
 
-// The chat host's default port. The chat drawer talks to it directly (no iframe), so CSP must
-// allow it as a script/style/connect source. The workhub host sets CANVAS_HOST_PORT_HINT to its
-// chat port; it is read per request so the test harness can clear it. No iframe anywhere:
-// frame-ancestors stays 'none'.
+// The chat host's default port. Run standalone (no supervisor), the chat drawer talks to it
+// directly (no iframe), so CSP must allow it as a script/style/connect source. Overridable only
+// for test instances that run the host on another port (PI_CODING_AGENT_DIR keeps them pointed
+// at the same throwaway token dir). No iframe anywhere: frame-ancestors stays 'none'.
+const HOST_PORT = process.env.CANVAS_HOST_PORT_HINT ?? "7790";
+const MAX_INLINE_IMAGE_BYTES = 8 * 1024 * 1024;
+// Under the supervisor the page is served from its public port, which proxies the chat host at
+// this prefix (src/supervisor/proxy.ts): one port for everything, chat calls are same-origin.
+const CHAT_BASE = "/chat";
+
+function viaPublicPort(): boolean {
+	return !!process.env.WORKHUB_PUBLIC_PORT;
+}
+
 function buildCsp(actualHostPort: string | null): string {
-	const port = actualHostPort ?? process.env.CANVAS_HOST_PORT_HINT ?? "7790";
-	const hostSrc = `http://127.0.0.1:${port} http://localhost:${port}`;
+	const port = actualHostPort ?? HOST_PORT;
+	const hostSrc = viaPublicPort() ? "" : ` http://127.0.0.1:${port} http://localhost:${port}`;
 	return (
-		`default-src 'none'; script-src 'self' ${hostSrc}; style-src 'self' ${hostSrc}; ` +
-		`connect-src 'self' ${hostSrc}; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
+		`default-src 'none'; script-src 'self'${hostSrc}; style-src 'self'${hostSrc}; ` +
+		`connect-src 'self'${hostSrc}; img-src 'self' data:; manifest-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
 	);
 }
+
+// The page document is its own opaque-origin sandbox: scripts and forms run, but no network, no
+// same-origin access, no popups. Only the board itself may frame it.
+const PAGE_FRAME_CSP =
+	"sandbox allow-scripts allow-forms; default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; " +
+	"form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+
+// Page theme: light/dark defaults; the board overrides the variables with its own theme tokens by
+// postMessage (workhub-theme) on load and on every theme change. No external fonts.
+const PAGE_CSS = `
+html{--bg:#fff;--fg:#1f2328;--muted:#656d76;--line:#d0d7de;--field:#f6f8fa;--accent:#0969da;--ok:#1a7f37;--warn:#9a6700;--bad:#cf222e;--radius:5px;--font:system-ui,-apple-system,"Segoe UI",sans-serif;--font-head:var(--font);--mono:ui-monospace,Consolas,monospace}
+html.wh-dark{--bg:#14171a;--fg:#e6e8ea;--muted:#9aa3ab;--line:#30363d;--field:#1d2227;--accent:#58a6ff;--ok:#3fb950;--warn:#d29922;--bad:#f85149;color-scheme:dark}
+html.wh-light{color-scheme:light}
+body{margin:0;padding:8px 12px;background:var(--bg);color:var(--fg);font:14px/1.5 var(--font)}
+body>:first-child{margin-top:0}body>:last-child{margin-bottom:0}
+h1,h2,h3{line-height:1.25;margin:1em 0 .4em;font-family:var(--font-head)}h1{font-size:1.5em}h2{font-size:1.25em}h3{font-size:1.08em}
+code,pre,kbd{font-family:var(--mono)}
+p{margin:.5em 0}a{color:var(--accent)}
+table{border-collapse:collapse;width:100%;margin:.6em 0}th,td{border:1px solid var(--line);padding:5px 8px;text-align:left;vertical-align:top}th{background:var(--field)}
+input,select,textarea,button{font:inherit;color:var(--fg);background:var(--field);border:1px solid var(--line);border-radius:var(--radius);padding:4px 8px;box-sizing:border-box;max-width:100%}
+textarea{width:100%;min-height:5em}
+button{cursor:pointer;background:var(--accent);color:#fff;border-color:var(--accent)}
+button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.6;cursor:not-allowed}
+fieldset{border:1px solid var(--line);border-radius:var(--radius);margin:.8em 0;padding:.5em .8em}legend{padding:0 .4em;font-weight:600}
+label{display:inline-block;margin:.2em .8em .2em 0}
+img{max-width:100%;height:auto}
+.muted{color:var(--muted)}
+.ok,.warn,.bad{display:inline-block;padding:0 7px;border-radius:9px;font-size:.85em;border:1px solid currentColor}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.wh-banner{margin:-8px -12px 8px;padding:4px 12px;background:var(--ok);color:#fff;font-weight:600}
+`;
+
+// Runs inside the sandboxed page. No backticks or template placeholders: it is embedded as a plain string.
+const PAGE_HELPER = String.raw`(function () {
+	var cfg = __CONFIG__;
+	var answered = false;
+	function post(msg) {
+		try { parent.postMessage(msg, "*"); } catch (e) {}
+	}
+	window.workhub = {
+		submit: function (obj) { post({ type: "workhub-submit", answer: obj }); },
+		jump: function (anchor) { post({ type: "workhub-jump", anchor: String(anchor) }); }
+	};
+	function formObject(form, submitter) {
+		var out = Object.create(null);
+		function add(k, val) {
+			if (k in out) {
+				if (!Array.isArray(out[k])) out[k] = [out[k]];
+				out[k].push(val);
+			} else {
+				out[k] = val;
+			}
+		}
+		new FormData(form).forEach(function (v, k) {
+			add(k, typeof v === "string" ? v : (v && v.name) || "");
+		});
+		// FormData(form) leaves out the clicked button, so an Approve/Reject page would send {}.
+		if (submitter && submitter.name && !submitter.disabled && submitter.type !== "image") add(submitter.name, String(submitter.value || ""));
+		return out;
+	}
+	document.addEventListener("submit", function (ev) {
+		ev.preventDefault();
+		if (!answered) window.workhub.submit(formObject(ev.target, ev.submitter));
+	}, true);
+	var lastHeight = -1;
+	function sendHeight() {
+		var h = Math.ceil(document.documentElement.getBoundingClientRect().height);
+		if (h === lastHeight) return;
+		lastHeight = h;
+		post({ type: "workhub-height", height: h });
+	}
+	var THEME_KEYS = ["bg", "fg", "muted", "line", "field", "accent", "ok", "warn", "bad", "radius", "font", "font-head", "mono"];
+	function applyTheme(d) {
+		var root = document.documentElement;
+		if (d.scheme === "light" || d.scheme === "dark") {
+			root.classList.remove("wh-light", "wh-dark");
+			root.classList.add("wh-" + d.scheme);
+		}
+		var vars = d.vars && typeof d.vars === "object" ? d.vars : {};
+		for (var i = 0; i < THEME_KEYS.length; i++) {
+			var v = vars[THEME_KEYS[i]];
+			if (typeof v === "string" && v.length <= 300 && !/[;{}<>\\]/.test(v)) root.style.setProperty("--" + THEME_KEYS[i], v.trim());
+		}
+	}
+	function markAnswered() {
+		if (answered) return;
+		answered = true;
+		document.documentElement.classList.add("wh-answered");
+		var banner = document.createElement("div");
+		banner.className = "wh-banner";
+		banner.textContent = "Answered";
+		document.body.insertBefore(banner, document.body.firstChild);
+		var fields = document.querySelectorAll("input, button, select, textarea");
+		for (var i = 0; i < fields.length; i++) fields[i].disabled = true;
+		sendHeight();
+	}
+	window.addEventListener("message", function (ev) {
+		if (ev.source !== parent || !ev.data) return;
+		if (ev.data.type === "workhub-answered") markAnswered();
+		else if (ev.data.type === "workhub-theme") applyTheme(ev.data);
+	});
+	// Images and fonts finish after layout; load does not bubble, so listen in the capture phase.
+	document.addEventListener("load", sendHeight, true);
+	window.addEventListener("load", function () {
+		if (cfg.answered) markAnswered();
+		sendHeight();
+		if (window.ResizeObserver) new ResizeObserver(sendHeight).observe(document.documentElement);
+	});
+})();`;
+
+const INLINE_IMAGE_RE = /\/images\/[0-9a-f]{64}\.(?:png|jpg|gif|webp)(?![A-Za-z0-9])/g;
 
 /** Best-effort: the chat host may not be running, may not have started yet, or may be stale. */
 function readHostHandoff(): { token: string; port: string } | null {
@@ -70,12 +195,15 @@ const STATIC_FILES: Record<string, [string, string]> = {
 	"/manifest.webmanifest": ["manifest.webmanifest", "application/manifest+json; charset=utf-8"],
 	"/icons/icon-192.png": ["icons/icon-192.png", "image/png"],
 	"/icons/icon-512.png": ["icons/icon-512.png", "image/png"],
+	"/zen/branch.webp": ["zen/branch.webp", "image/webp"],
+	"/zen/washi.webp": ["zen/washi.webp", "image/webp"],
 };
 
 // Panes a window can be popped out to via POST /api/popout. "hub" is the whole page (no ?pane=).
-const POPOUT_PANE_IDS = new Set(["hub", "needs", "todos", "workstreams", "activity", "lab", "sketch"]);
+const POPOUT_PANE_IDS = new Set(["hub", "queue", "needs", "todos", "workstreams", "activity", "lab", "sketch"]);
 const POPOUT_WINDOW: Record<string, { w: number; h: number }> = {
 	hub: { w: 1280, h: 860 },
+	queue: { w: 560, h: 760 },
 	needs: { w: 560, h: 760 },
 	todos: { w: 560, h: 760 },
 	workstreams: { w: 720, h: 860 },
@@ -115,14 +243,6 @@ function findAppBrowser(): { exe: string; launcher: "chrome" | "edge" } | null {
 	return null;
 }
 
-function tokenMatches(given: string | undefined | null, token: string): boolean {
-	if (typeof given !== "string" || given.length === 0) return false;
-	const a = Buffer.from(given, "utf8");
-	const b = Buffer.from(token, "utf8");
-	if (a.length !== b.length) return false;
-	return crypto.timingSafeEqual(a, b);
-}
-
 function send(res: http.ServerResponse, status: number, body: string | Buffer, contentType = "text/plain; charset=utf-8"): void {
 	const buf = typeof body === "string" ? Buffer.from(body, "utf8") : body;
 	res.writeHead(status, { "Content-Type": contentType, "Content-Length": buf.length });
@@ -139,6 +259,7 @@ const GENERIC: Record<number, string> = {
 	403: "forbidden",
 	404: "not found",
 	405: "method not allowed",
+	409: "already answered",
 	413: "payload too large",
 	415: "unsupported media type",
 	500: "server error",
@@ -170,15 +291,6 @@ export async function startServer(options: StartServerOptions): Promise<CanvasSe
 	const host = options.host ?? "127.0.0.1";
 	const store = options.stateStore;
 	const uiDir = options.uiDir ?? path.join(path.dirname(fileURLToPath(import.meta.url)), "ui");
-	// Reused from the owner-only token file across restarts, so an installed PWA (whose start_url
-	// carries the token) still opens.
-	const token = (() => {
-		try {
-			const saved = fs.readFileSync(path.join(store.dir, "token"), "utf8").trim();
-			if (/^[0-9a-f]{64}$/.test(saved)) return saved;
-		} catch {}
-		return crypto.randomBytes(32).toString("hex");
-	})();
 	const sseClients = new Set<http.ServerResponse>();
 	let boundPort = 0;
 
@@ -222,6 +334,77 @@ export async function startServer(options: StartServerOptions): Promise<CanvasSe
 		});
 	}
 
+	function serveImage(req: http.IncomingMessage, res: http.ServerResponse, pathname: string): void {
+		const method = req.method ?? "";
+		if (method !== "GET" && method !== "HEAD") return fail(res, 405);
+		const site = req.headers["sec-fetch-site"];
+		if (site !== undefined && site !== "same-origin" && site !== "none") return fail(res, 403);
+		const file = options.imagesDir ? imageFileFor(options.imagesDir, pathname) : null;
+		if (!file) return fail(res, 404);
+		let raw: Buffer;
+		try {
+			// lstat: a symlink planted in the images dir must never be followed.
+			if (!fs.lstatSync(file).isFile()) return fail(res, 404);
+			raw = fs.readFileSync(file);
+		} catch {
+			return fail(res, 404);
+		}
+		const ext = pathname.slice(pathname.lastIndexOf(".") + 1) as ImageExt;
+		// Content-addressed, so it can be cached forever; overrides the global no-store.
+		res.writeHead(200, {
+			"Content-Type": IMAGE_CONTENT_TYPES[ext],
+			"Content-Length": raw.length,
+			"Cache-Control": "private, max-age=31536000, immutable",
+			"Cross-Origin-Resource-Policy": "same-origin",
+			"Content-Security-Policy": "default-src 'none'; sandbox",
+		});
+		res.end(method === "HEAD" ? undefined : raw);
+	}
+
+	/** Replaces each /images/... reference that exists on disk with a data: URI: the sandboxed frame has an opaque origin, so the image route would refuse it. */
+	function inlineImages(html: string): string {
+		if (!options.imagesDir) return html;
+		const imagesDir = options.imagesDir;
+		let total = 0;
+		return html.replace(INLINE_IMAGE_RE, (ref) => {
+			if (!IMAGE_SRC_RE.test(ref)) return ref;
+			const file = imageFileFor(imagesDir, ref);
+			if (!file) return ref;
+			try {
+				if (!fs.lstatSync(file).isFile()) return ref;
+				const raw = fs.readFileSync(file);
+				if (total + raw.length > MAX_INLINE_IMAGE_BYTES) return ref;
+				total += raw.length;
+				const ext = ref.slice(ref.lastIndexOf(".") + 1) as ImageExt;
+				return `data:${IMAGE_CONTENT_TYPES[ext]};base64,${raw.toString("base64")}`;
+			} catch {
+				return ref;
+			}
+		});
+	}
+
+	function servePageFrame(req: http.IncomingMessage, res: http.ServerResponse, url: URL, id: string): void {
+		if (req.method !== "GET") return fail(res, 405);
+		const site = req.headers["sec-fetch-site"];
+		if (site !== undefined && site !== "same-origin") return fail(res, 403);
+		const page = store.pageGet(id);
+		const html = store.pageHtml(id);
+		if (!page || html === null) return fail(res, 404);
+		const theme = url.searchParams.get("theme") === "light" ? "light" : "dark";
+		const config = JSON.stringify({ id: page.id, answered: page.answeredAt !== null }).replace(/</g, "\\u003c");
+		const doc =
+			`<!doctype html><html class="wh-${theme}"><head><meta charset="utf-8"><style>${PAGE_CSS}</style>` +
+			`<script>${PAGE_HELPER.replace("__CONFIG__", () => config)}</script></head><body>${inlineImages(html)}</body></html>`;
+		const buf = Buffer.from(doc, "utf8");
+		res.writeHead(200, {
+			"Content-Type": "text/html; charset=utf-8",
+			"Content-Length": buf.length,
+			"Cache-Control": "no-store",
+			"Content-Security-Policy": PAGE_FRAME_CSP,
+		});
+		res.end(buf);
+	}
+
 	function serveStatic(res: http.ServerResponse, pathname: string): void {
 		const entry = STATIC_FILES[pathname];
 		if (!entry) return fail(res, 404);
@@ -233,18 +416,16 @@ export async function startServer(options: StartServerOptions): Promise<CanvasSe
 		}
 		if (entry[1].startsWith("image/")) return send(res, 200, raw, entry[1]);
 		let body = raw.toString("utf8");
-		if (pathname === "/" || pathname === "/manifest.webmanifest") {
-			body = body.split("__TOKEN__").join(token);
-		}
 		if (pathname === "/") {
 			// Token handoff: canvas reads the chat host's token/port files (it writes them at
-			// startup, owner-only, same pattern as canvas's own token file). Canvas is the side
-			// adding the chat drawer, so it is the one that needs to learn the other server's
-			// address; the host does not need to know canvas exists. Best-effort: if the host
-			// isn't running yet, these come out empty and the drawer shows "chat host not running".
+			// startup, owner-only). Canvas is the side adding the chat drawer, so it is the one
+			// that needs to learn the other server's address; the host does not need to know
+			// canvas exists. The base is relative (/chat) under the supervisor. Best-effort: if the
+			// host isn't running yet, these come out empty and the drawer shows "chat host not running".
 			const handoff = readHostHandoff();
+			const hostBase = handoff ? (viaPublicPort() ? CHAT_BASE : `http://127.0.0.1:${handoff.port}`) : "";
 			body = body.split("__HOST_TOKEN__").join(handoff?.token ?? "");
-			body = body.split("__HOST_PORT__").join(handoff?.port ?? "");
+			body = body.split("__HOST_BASE__").join(hostBase);
 		}
 		send(res, 200, body, entry[1]);
 	}
@@ -358,15 +539,11 @@ export async function startServer(options: StartServerOptions): Promise<CanvasSe
 		}
 		const pathname = url.pathname;
 
-		// Chrome fetches manifest icons without ?t=; icons carry no secrets.
-		if (method === "GET" && pathname.startsWith("/icons/") && STATIC_FILES[pathname]) return serveStatic(res, pathname);
-		const headerToken = req.headers["x-canvas-token"];
-		const given = (typeof headerToken === "string" ? headerToken : undefined) ?? url.searchParams.get("t");
-		const isApi = pathname === "/api/state" || pathname === "/api/history" || pathname === "/api/action" || pathname === "/api/popout" || pathname === "/api/open";
-		// API calls must send the header; pages, assets and the event stream use ?t=.
-		const presented = isApi ? (typeof headerToken === "string" ? headerToken : undefined) : given;
-		if (!tokenMatches(presented, token)) return fail(res, 401);
-
+		if (pathname.startsWith("/images/")) {
+			if (!IMAGE_SRC_RE.test(pathname)) return fail(res, 404);
+			return serveImage(req, res, pathname);
+		}
+		if (pathname.startsWith("/page-frame/")) return servePageFrame(req, res, url, pathname.slice("/page-frame/".length));
 		if (pathname === "/api/state") {
 			if (method !== "GET") return fail(res, 405);
 			return sendJson(res, 200, store.snapshot());
@@ -393,12 +570,12 @@ export async function startServer(options: StartServerOptions): Promise<CanvasSe
 			} catch {
 				return fail(res, 400);
 			}
-			const result = options.onAction(action);
+			const result = await options.onAction(action);
 			if (!result.ok) return fail(res, result.status);
 			return sendJson(res, 200, { ok: true, snapshot: store.snapshot() });
 		}
 		// External links: the app window is Chrome --app, so a plain link would open in Chrome.
-		// Hand http(s) URLs to Windows instead, which opens them in the default browser. Local
+		// Hand http(s) URLs to Windows instead, which opens them in the user's default browser. Local
 		// file/folder paths (rendered as clickable text elsewhere in the UI) go through
 		// openLocalPath instead, which root-checks and never executes the target.
 		if (pathname === "/api/open") {
@@ -453,8 +630,8 @@ export async function startServer(options: StartServerOptions): Promise<CanvasSe
 			const windowPort = process.env.WORKHUB_PUBLIC_PORT || boundPort;
 			const windowUrl =
 				pane === "hub"
-					? `http://127.0.0.1:${windowPort}/?t=${token}`
-					: `http://127.0.0.1:${windowPort}/?pane=${encodeURIComponent(pane)}&t=${token}`;
+					? `http://127.0.0.1:${windowPort}/`
+					: `http://127.0.0.1:${windowPort}/?pane=${encodeURIComponent(pane)}`;
 			try {
 				const child = spawn(browser.exe, [`--app=${windowUrl}`, `--window-size=${dims.w},${dims.h}`], {
 					detached: true,
@@ -499,6 +676,20 @@ export async function startServer(options: StartServerOptions): Promise<CanvasSe
 	};
 	const unsubscribe = store.subscribe(broadcast);
 
+	function sendUi(event: string, data: unknown): number {
+		const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+		let sent = 0;
+		for (const client of sseClients) {
+			try {
+				client.write(frame);
+				sent++;
+			} catch {
+				sseClients.delete(client);
+			}
+		}
+		return sent;
+	}
+
 	const pingTimer = setInterval(() => {
 		for (const client of sseClients) {
 			try {
@@ -530,16 +721,10 @@ export async function startServer(options: StartServerOptions): Promise<CanvasSe
 	}
 	server.unref();
 
-	try {
-		fs.writeFileSync(path.join(store.dir, "token"), token, { encoding: "utf8", mode: 0o600 });
-	} catch {
-		// the token file is a convenience; the URL carries the token too
-	}
-
 	return {
-		url: `http://127.0.0.1:${boundPort}/?t=${token}`,
+		url: `http://127.0.0.1:${boundPort}/`,
 		port: boundPort,
-		token,
+		sendUi,
 		close() {
 			return new Promise<void>((resolve) => {
 				clearInterval(pingTimer);

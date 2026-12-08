@@ -1,29 +1,21 @@
 // Entry point: `node src/supervisor/main.ts [--port N] [--no-open]`. Owns the single-instance
-// lock, the public HTTP port (proxy + admin routes), and the host child's lifecycle.
+// lock, the public loopback HTTP port (proxy + admin routes), the opt-in HTTPS listener with
+// sign-in (WORKHUB_BIND), and the host child's lifecycle.
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as http from "node:http";
+import * as https from "node:https";
 import * as path from "node:path";
 import { spawn } from "node:child_process";
-import { canvasTokenFile, lockFile, loadConfig, logFile, supervisorDir } from "./config.ts";
+import { adminTokenFile, hostPort, loadConfig, loadRemoteConfig, lockFile, logFile, supervisorDir, type RemoteConfig } from "./config.ts";
 import { createLogger, type Logger } from "./log.ts";
 import { ChildManager } from "./child.ts";
-import { proxyRequest } from "./proxy.ts";
-import { ADMIN_JS, INJECT_JS, renderStatusPage } from "./assets.ts";
-import { tokenMatches } from "./token.ts";
+import { LoginRateLimiter, SessionStore, loadOrCreateSecret, restrictToCurrentUser } from "./auth.ts";
+import { createFrontHandler } from "./front.ts";
 
 const cfg = loadConfig();
 const lockPath = lockFile(cfg.agentDir);
 let upgrading = false;
-
-function send(res: http.ServerResponse, status: number, body: string, contentType = "text/plain; charset=utf-8"): void {
-	res.writeHead(status, { "Content-Type": contentType, "Content-Length": Buffer.byteLength(body) });
-	res.end(body);
-}
-
-function sendJson(res: http.ServerResponse, status: number, value: unknown): void {
-	send(res, status, JSON.stringify(value), "application/json; charset=utf-8");
-}
 
 function isAlive(pid: number): boolean {
 	try {
@@ -102,25 +94,6 @@ function releaseLock(): void {
 	}
 }
 
-function readToken(): string | null {
-	try {
-		const raw = fs.readFileSync(canvasTokenFile(cfg.agentDir), "utf8").trim();
-		return /^[0-9a-f]{64}$/.test(raw) ? raw : null;
-	} catch {
-		return null;
-	}
-}
-
-function ensureToken(): string {
-	const existing = readToken();
-	if (existing) return existing;
-	const token = crypto.randomBytes(32).toString("hex");
-	const file = canvasTokenFile(cfg.agentDir);
-	fs.mkdirSync(path.dirname(file), { recursive: true });
-	fs.writeFileSync(file, token, { encoding: "utf8", mode: 0o600 });
-	return token;
-}
-
 async function openAppWindow(url: string, log: Logger): Promise<void> {
 	const candidates = [
 		process.env["ProgramFiles"] && path.join(process.env["ProgramFiles"], "Google", "Chrome", "Application", "chrome.exe"),
@@ -158,65 +131,57 @@ async function runNpmInstall(log: Logger): Promise<{ ok: boolean; error?: string
 	});
 }
 
+const log = createLogger(logFile(cfg.agentDir));
+
 async function main(): Promise<void> {
-	const log = createLogger(logFile(cfg.agentDir));
+
+	// Before the lock and the child: a bad remote config must start nothing.
+	let remote: RemoteConfig | null = null;
+	let tls: https.ServerOptions | null = null;
+	try {
+		remote = loadRemoteConfig(process.env, cfg.publicPort, cfg.agentDir);
+		if (remote) tls = { cert: fs.readFileSync(remote.tlsCertFile), key: fs.readFileSync(remote.tlsKeyFile), minVersion: "TLSv1.2", handshakeTimeout: 10_000 };
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		log.log("sup", msg);
+		console.error(msg);
+		process.exit(1);
+	}
+
 	await acquireLock(cfg.publicPort, log);
 	process.on("exit", releaseLock);
 
 	log.log("sup", `supervisor starting (pid ${process.pid}, public port ${cfg.publicPort}, canvas ${cfg.canvasPort}, chat ${cfg.chatPort})`);
 	fs.mkdirSync(supervisorDir(cfg.agentDir), { recursive: true });
 
+	const adminToken = crypto.randomBytes(32).toString("base64url");
+	const tokenFile = adminTokenFile(cfg.agentDir);
+	const tokenTmp = `${tokenFile}.tmp`;
+	try {
+		fs.writeFileSync(tokenTmp, adminToken, { flag: "w" });
+		restrictToCurrentUser(tokenTmp);
+		fs.renameSync(tokenTmp, tokenFile);
+	} catch (err) {
+		// No token file: the CLI cannot use the token path, and the in-memory token matches nothing.
+		log.log("sup", `warning: running without an admin token file: ${err instanceof Error ? err.message : String(err)}`);
+		fs.rmSync(tokenTmp, { force: true });
+		fs.rmSync(tokenFile, { force: true });
+	}
+
 	let appWindowOpened = false;
 	const child = new ChildManager(cfg, log, () => {
 		if (appWindowOpened || cfg.noOpen) return;
 		appWindowOpened = true;
-		const token = ensureToken();
-		void openAppWindow(`http://127.0.0.1:${cfg.publicPort}/?t=${token}`, log);
+		void openAppWindow(`http://127.0.0.1:${cfg.publicPort}/`, log);
 	});
 
 	const startedAt = Date.now();
+	const servers: http.Server[] = [];
 
-	const server = http.createServer((req, res) => {
-		handle(req, res).catch((err) => {
-			log.log("sup", `request handler error: ${err instanceof Error ? err.message : String(err)}`);
-			try {
-				if (!res.headersSent) sendJson(res, 500, { ok: false, error: "server error" });
-				else res.end();
-			} catch {
-				// ignore
-			}
-		});
-	});
-
-	function hostOk(req: http.IncomingMessage): boolean {
-		const h = req.headers.host;
-		return h === `127.0.0.1:${cfg.publicPort}` || h === `localhost:${cfg.publicPort}`;
-	}
-
-	function originOk(origin: string): boolean {
-		return origin === `http://127.0.0.1:${cfg.publicPort}` || origin === `http://localhost:${cfg.publicPort}`;
-	}
-
-	function setSecurityHeaders(res: http.ServerResponse): void {
-		res.setHeader("X-Content-Type-Options", "nosniff");
-		res.setHeader("Referrer-Policy", "no-referrer");
-	}
-
-	function setCommonHeaders(res: http.ServerResponse): void {
-		res.setHeader("Cache-Control", "no-store");
-		res.setHeader(
-			"Content-Security-Policy",
-			"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-		);
-	}
-
-	function readBody(req: http.IncomingMessage): Promise<string> {
-		return new Promise((resolve, reject) => {
-			const chunks: Buffer[] = [];
-			req.on("data", (c: Buffer) => chunks.push(c));
-			req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-			req.on("error", reject);
-		});
+	function closeAll(done: () => void): void {
+		let open = servers.length;
+		if (open === 0) return done();
+		for (const s of servers) s.close(() => --open === 0 && done());
 	}
 
 	async function runUpgrade(): Promise<void> {
@@ -232,131 +197,115 @@ async function main(): Promise<void> {
 		});
 	}
 
-	async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-		if (!hostOk(req)) return void sendJson(res, 403, { ok: false, error: "forbidden" });
-		const origin = req.headers.origin;
-		if (typeof origin === "string" && !originOk(origin)) return void sendJson(res, 403, { ok: false, error: "forbidden" });
-
-		const method = req.method ?? "GET";
-		const url = new URL(req.url ?? "/", `http://127.0.0.1:${cfg.publicPort}`);
-		const pathname = url.pathname;
-		const own = pathname === "/health" || pathname === "/admin" || pathname.startsWith("/admin/") || pathname.startsWith("/__workhub/");
-		setSecurityHeaders(res);
-		// Proxied responses keep the canvas's own CSP/cache headers: this CSP would block its chat-port fetches.
-		if (own) setCommonHeaders(res);
-
-		if (pathname === "/health") {
-			return void sendJson(res, 200, {
-				ok: true,
-				supervisor: { pid: process.pid, port: cfg.publicPort, uptimeSec: Math.floor((Date.now() - startedAt) / 1000) },
-				child: (({ state, pid, generation, restarts }) => ({ state, pid, generation, restarts }))(child.status()),
-			});
-		}
-
-		if (pathname === "/__workhub/admin.js") {
-			return void send(res, 200, ADMIN_JS, "text/javascript; charset=utf-8");
-		}
-		if (pathname === "/__workhub/inject.js") {
-			return void send(res, 200, INJECT_JS, "text/javascript; charset=utf-8");
-		}
-
-		const token = readToken();
-		const headerToken = req.headers["x-workhub-token"];
-		const queryToken = url.searchParams.get("t");
-		const presentedHeader = typeof headerToken === "string" ? headerToken : undefined;
-
-		if (pathname === "/admin/status") {
-			if (!tokenMatches(presentedHeader ?? queryToken ?? undefined, token ?? "")) return void sendJson(res, 401, { ok: false, error: "unauthorized" });
-			return void sendJson(res, 200, {
-				ok: true,
-				child: child.status(),
-				ports: { publicPort: cfg.publicPort, canvasPort: cfg.canvasPort, chatPort: cfg.chatPort },
-				agentDir: cfg.agentDir,
-				logFile: logFile(cfg.agentDir),
-			});
-		}
-		if (pathname === "/admin/logs") {
-			if (!tokenMatches(presentedHeader ?? queryToken ?? undefined, token ?? "")) return void sendJson(res, 401, { ok: false, error: "unauthorized" });
-			const n = Math.max(1, Math.min(500, Number(url.searchParams.get("n")) || 200));
-			return void send(res, 200, log.tail(n).join("\n") + "\n");
-		}
-		if (pathname === "/admin/restart" && method === "POST") {
-			if (!tokenMatches(presentedHeader, token ?? "")) return void sendJson(res, 401, { ok: false, error: "unauthorized" });
-			const body = await readBody(req).catch(() => "");
-			let force = false;
-			try {
-				force = Boolean(JSON.parse(body || "{}").force);
-			} catch {
-				// ignore malformed body, default force=false
-			}
+	const admin = {
+		status: () => ({
+			ok: true,
+			child: child.status(),
+			ports: { publicPort: cfg.publicPort, canvasPort: cfg.canvasPort, chatPort: cfg.chatPort },
+			agentDir: cfg.agentDir,
+			logFile: logFile(cfg.agentDir),
+		}),
+		logs: (n: number) => log.tail(n),
+		restart(force: boolean): number {
 			const generation = child.status().generation;
-			sendJson(res, 202, { ok: true, generation });
 			if (child.isIdleToStart()) {
 				child.start();
 			} else {
 				void child.restart({ force });
 			}
-			return;
-		}
-		if (pathname === "/admin/stop" && method === "POST") {
-			if (!tokenMatches(presentedHeader, token ?? "")) return void sendJson(res, 401, { ok: false, error: "unauthorized" });
-			const body = await readBody(req).catch(() => "");
-			let force = false;
-			try {
-				force = Boolean(JSON.parse(body || "{}").force);
-			} catch {
-				// ignore malformed body, default force=false
-			}
-			sendJson(res, 202, { ok: true });
+			return generation;
+		},
+		async stop(force: boolean): Promise<void> {
 			await child.stop({ force });
 			releaseLock();
-			server.close(() => process.exit(0));
-			return;
-		}
-		if (pathname === "/admin/upgrade" && method === "POST") {
-			if (!tokenMatches(presentedHeader, token ?? "")) return void sendJson(res, 401, { ok: false, error: "unauthorized" });
-			if (upgrading) return void sendJson(res, 409, { ok: false, error: "upgrade already running" });
+			closeAll(() => process.exit(0));
+		},
+		upgrade(): boolean {
+			if (upgrading) return false;
 			upgrading = true;
-			sendJson(res, 202, { ok: true });
-			try {
-				// npm i touches node_modules a running host already has open (claude.exe et al. are
-				// locked on Windows), so it only ever runs via beforeStart, between the old host
-				// shutting down and the new one starting -- never against a live host.
-				if (child.isIdleToStart()) {
-					await runUpgrade();
-					child.start();
-				} else {
-					await child.restart({ beforeStart: runUpgrade });
+			void (async () => {
+				try {
+					// npm i touches node_modules a running host already has open (claude.exe et al. are
+					// locked on Windows), so it only ever runs via beforeStart, between the old host
+					// shutting down and the new one starting -- never against a live host.
+					if (child.isIdleToStart()) {
+						await runUpgrade();
+						child.start();
+					} else {
+						await child.restart({ beforeStart: runUpgrade });
+					}
+				} finally {
+					upgrading = false;
 				}
-			} finally {
-				upgrading = false;
-			}
-			return;
-		}
-		if ((pathname === "/admin/" || pathname === "/admin") && method === "GET") {
-			if (!tokenMatches(queryToken ?? undefined, token ?? "")) return void sendJson(res, 401, { ok: false, error: "unauthorized" });
-			return void send(res, 200, renderStatusPage(token!), "text/html; charset=utf-8");
-		}
+			})();
+			return true;
+		},
+	};
 
-		return proxyRequest(req, res, { canvasPort: cfg.canvasPort, child, getToken: readToken });
+	const common = {
+		publicPort: cfg.publicPort,
+		canvasPort: cfg.canvasPort,
+		chatPort: cfg.chatPort,
+		child,
+		admin,
+		adminToken,
+		startedAt,
+		log: (text: string) => log.log("sup", text),
+	};
+
+	const loopbackHosts = [`127.0.0.1:${cfg.publicPort}`, `localhost:${cfg.publicPort}`];
+	const loopback = http.createServer(
+		createFrontHandler({
+			...common,
+			kind: "loopback",
+			allowedHosts: loopbackHosts,
+			allowedOrigins: loopbackHosts.map((h) => `http://${h}`),
+		}),
+	);
+	servers.push(loopback);
+
+	let remoteServer: https.Server | null = null;
+	if (remote && tls) {
+		const hosts = [remote.bind, ...remote.hostnames].map((h) => hostPort(h, cfg.publicPort).toLowerCase());
+		const secret = loadOrCreateSecret(remote.secretFile);
+		remoteServer = https.createServer(
+			tls,
+			createFrontHandler({
+				...common,
+				kind: "remote",
+				allowedHosts: hosts,
+				allowedOrigins: hosts.map((h) => `https://${h}`),
+				auth: { secret, sessions: new SessionStore(remote.sessionsFile, secret), limiter: new LoginRateLimiter() },
+			}),
+		);
+		remoteServer.headersTimeout = 30_000;
+		remoteServer.requestTimeout = 60_000;
+		servers.push(remoteServer);
 	}
 
-	await new Promise<void>((resolve, reject) => {
-		server.once("error", (err: NodeJS.ErrnoException) => {
-			if (err.code === "EADDRINUSE") {
-				releaseLock();
-				const msg = `workhub: port ${cfg.publicPort} is already in use`;
-				log.log("sup", msg);
-				console.error(msg);
-				process.exit(1);
-			}
-			reject(err);
+	function listen(server: http.Server, host: string): Promise<void> {
+		return new Promise<void>((resolve, reject) => {
+			server.once("error", (err: NodeJS.ErrnoException) => {
+				if (err.code === "EADDRINUSE") {
+					releaseLock();
+					const msg = `workhub: port ${cfg.publicPort} is already in use`;
+					log.log("sup", msg);
+					console.error(msg);
+					process.exit(1);
+				}
+				reject(err);
+			});
+			server.listen(cfg.publicPort, host, () => resolve());
 		});
-		server.listen(cfg.publicPort, "127.0.0.1", () => resolve());
-	});
-	log.log("sup", `listening on http://127.0.0.1:${cfg.publicPort}`);
+	}
 
-	ensureToken();
+	await listen(loopback, "127.0.0.1");
+	log.log("sup", `listening on http://127.0.0.1:${cfg.publicPort}`);
+	if (remote && remoteServer) {
+		await listen(remoteServer, remote.bind);
+		log.log("sup", `listening on https://${hostPort(remote.bind, cfg.publicPort)} (sign-in required)`);
+	}
+
 	await child.sweepPrevious();
 	// Best-effort: failures are already logged inside; keep going with whatever agent dir exists.
 	await child.setupAgentDir();
@@ -370,7 +319,7 @@ async function main(): Promise<void> {
 		setTimeout(() => process.exit(0), 20_000).unref();
 		await child.stop({ force: true });
 		releaseLock();
-		server.close(() => process.exit(0));
+		closeAll(() => process.exit(0));
 	}
 	process.on("SIGINT", shutdown);
 	process.on("SIGTERM", shutdown);
@@ -378,6 +327,8 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
+	const msg = err instanceof Error ? err.message : String(err);
+	log.log("sup", `refusing to start: ${msg}`);
 	console.error(err instanceof Error ? err.stack ?? err.message : String(err));
 	releaseLock();
 	process.exit(1);

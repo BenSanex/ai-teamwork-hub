@@ -17,7 +17,9 @@ host.log
 *.heic
 *.avif
 verify/shots/
+src/supervisor/test/fixtures/
 !extensions/canvas/ui/icons/*.png
+!extensions/canvas/ui/zen/*.webp
 
 # Runtime and personal state lives in the agent dir, never in the repo.
 .workhub/

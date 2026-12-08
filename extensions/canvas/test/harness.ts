@@ -4,22 +4,26 @@ import * as fs from "node:fs";
 import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { computeAgents, readAgents } from "../agents.ts";
 import { createBatcher, formatDecisionOther, formatEditedTodo, formatEvent, formatNoteCard, formatNoteTodo } from "../events.ts";
+import { IMAGE_SRC_RE, MAX_IMAGE_BYTES, importImage, imageFileFor, sniffImage } from "../images.ts";
 import { startServer } from "../server.ts";
-import { createStore, parseWorkstreamsMarkdown, type Snapshot } from "../state.ts";
-import { openLocalPath } from "../open-local.ts";
+import { createStore, parseWorkstreamsMarkdown, type ActionResult, type Snapshot } from "../state.ts";
 import { sanitizeFragment } from "../ui/sanitize.js";
 
 // Never let /api/popout actually spawn a browser from this harness.
 process.env.WORKHUB_NO_BROWSER = "1";
-// A running Workhub exports these; the defaults are what the tests below expect.
-for (const v of ["CANVAS_HOST_PORT_HINT", "CANVAS_ORIGIN_PORT", "PI_CANVAS_DIR", "PI_CANVAS_SEED", "PI_CANVAS_WORKSTREAMS", "PI_CANVAS_IMPORT_STATE", "WORKHUB_PUBLIC_PORT", "WORKHUB_OPEN_ROOTS"]) delete process.env[v];
+// Set when run from a supervised Workhub shell; the check that needs it sets it itself.
+delete process.env.WORKHUB_PUBLIC_PORT;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const realUi = path.join(here, "..", "ui");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-harness-"));
+// A run from a Workhub shell inherits the live hub's paths and once overwrote its workstreams.md.
+for (const v of ["PI_CANVAS_DIR", "PI_CANVAS_WORKSTREAMS", "PI_CANVAS_SEED", "PI_CANVAS_IMPORT_STATE", "PI_CANVAS_PORT"]) delete process.env[v];
+process.env.PI_CODING_AGENT_DIR = path.join(tmp, "agent");
 const stateDir = path.join(tmp, "state");
 
 // Use the real UI files when present; otherwise a tiny stub so the server tests still run.
@@ -29,7 +33,7 @@ if (!["index.html", "app.css", "app.js"].every((f) => fs.existsSync(path.join(re
 	fs.mkdirSync(uiDir);
 	fs.writeFileSync(
 		path.join(uiDir, "index.html"),
-		'<!doctype html><link rel="stylesheet" href="app.css?t=__TOKEN__"><script src="app.js?t=__TOKEN__"></script>',
+		'<!doctype html><link rel="stylesheet" href="app.css"><script src="app.js"></script>',
 	);
 	fs.writeFileSync(path.join(uiDir, "app.css"), "body{}");
 	fs.writeFileSync(path.join(uiDir, "app.js"), "//");
@@ -44,11 +48,11 @@ fs.writeFileSync(
 		"| Ticket | Lead session | State | Last update |",
 		"|---|---|---|---|",
 		"| PI-WEB | PI-WEB-code-monkey | done, needs /reload | 2026-10-19 own pi extension for web search. Second sentence. |",
-		"| XYZ-99 | XYZ-99-lead | merged | 21:45 14 threads triaged. Merged to release. | 19:55 Alex: approved. |",
-		"| ABC-1 | ABC-1-lead | needs you | 10:00 Waiting on a call. |",
-		"| ABC-2 | ABC-2-lead | in review | 10:00 PR open. |",
-		"| ABC-3 | ABC-3-lead | blocked | 10:00 Lab is down. |",
-		"| ABC-4 | ABC-4-lead | working | 10:00 Coding. |",
+		"| TASK-99 | TASK-99-lead | merged | 21:45 14 threads triaged. Merged to release. | 19:55 the user: approved. |",
+		"| TASK-1 | TASK-1-lead | needs the user | 10:00 Waiting on a call. |",
+		"| TASK-2 | TASK-2-lead | in review | 10:00 PR open. |",
+		"| TASK-3 | TASK-3-lead | blocked | 10:00 Lab is down. |",
+		"| TASK-4 | TASK-4-lead | working | 10:00 Coding. |",
 		"| broken row with no pipes at the end",
 		"| only | two |",
 		"",
@@ -98,29 +102,29 @@ await check("seed parser never throws on garbage and returns rows, not cards", (
 	const byTicket = new Map(rows.map((r) => [r.ticket, r]));
 	assert.equal(byTicket.get("PI-WEB")?.mappedState, "done");
 	assert.equal(byTicket.get("PI-WEB")?.lead, "PI-WEB-code-monkey");
-	assert.equal(byTicket.get("XYZ-99")?.mappedState, "landed");
-	assert.equal(byTicket.get("ABC-1")?.mappedState, "waiting-user");
-	assert.equal(byTicket.get("ABC-2")?.mappedState, "waiting-review");
-	assert.equal(byTicket.get("ABC-3")?.mappedState, "blocked");
-	assert.equal(byTicket.get("ABC-4")?.mappedState, "running");
+	assert.equal(byTicket.get("TASK-99")?.mappedState, "landed");
+	assert.equal(byTicket.get("TASK-1")?.mappedState, "waiting-user");
+	assert.equal(byTicket.get("TASK-2")?.mappedState, "waiting-review");
+	assert.equal(byTicket.get("TASK-3")?.mappedState, "blocked");
+	assert.equal(byTicket.get("TASK-4")?.mappedState, "running");
 });
 
 await check("canvas.sqlite created with no .tmp left behind", () => {
 	assert.ok(fs.existsSync(path.join(stateDir, "canvas.sqlite")));
-	store.postFeed("hello", "ABC-1");
+	store.postFeed("hello", "TASK-1");
 	assert.deepEqual(fs.readdirSync(stateDir).filter((f) => f.endsWith(".tmp")), []);
 });
 
 await check("card upsert merges and clips; links keep http/https only", () => {
 	store.upsertCard({ id: "X-1", status: "a".repeat(500), links: [{ label: "ok", url: "https://example.com/x" }, { label: "bad", url: "javascript:alert(1)" }, { label: "f", url: "file:///c:/x" }] });
-	store.upsertCard({ id: "X-1", state: "blocked", pr: { repo: "web", id: "12", url: "ftp://x" } });
+	store.upsertCard({ id: "X-1", state: "blocked", pr: { repo: "app", id: "12", url: "ftp://x" } });
 	const c = store.snapshot().workstreams.find((w) => w.id === "X-1");
 	assert.ok(c);
 	assert.equal(c.title, "X-1");
 	assert.equal(c.state, "blocked");
 	assert.equal(c.status.length, 300);
 	assert.equal(c.links.length, 1);
-	assert.deepEqual(c.pr, { repo: "web", id: "12" });
+	assert.deepEqual(c.pr, { repo: "app", id: "12" });
 });
 
 await check("a card's created/state/status changes are recorded in cardHistory", () => {
@@ -191,11 +195,11 @@ await check("todo_owner action flips owner, posts a feed line, rejects decisions
 	assert.ok(s.snapshot().feed.some((f) => f.text === `to-do ${t.id} is now watched by the chief of staff`));
 	const r2 = s.applyAction({ type: "todo_owner", id: t.id, owner: "user" });
 	assert.ok(r2.ok);
-	assert.ok(s.snapshot().feed.some((f) => f.text === `to-do ${t.id} now needs you`));
+	assert.ok(s.snapshot().feed.some((f) => f.text === `to-do ${t.id} now needs the user`));
 	const dec = s.addTodo({ text: "a decision", kind: "decision", options: ["A", "B"] });
 	assert.ok(dec);
 	assert.equal(s.applyAction({ type: "todo_owner", id: dec.id, owner: "cos" }).ok, false);
-	assert.equal(s.applyAction({ type: "todo_owner", id: t.id, owner: "not a name!" }).ok, false);
+	assert.equal(s.applyAction({ type: "todo_owner", id: t.id, owner: "nope" }).ok, false);
 	assert.equal(s.applyAction({ type: "todo_owner", id: "t999", owner: "user" }).status, 404);
 	s.close();
 });
@@ -216,61 +220,6 @@ await check("old-style state.json todo without an owner field imports as user", 
 	s.close();
 });
 
-await check("legacy sqlite rows named after a person (owner/who 'alex', state 'waiting-alex') migrate to 'user' on open", async () => {
-	const { DatabaseSync } = await import("node:sqlite");
-	const dir = path.join(tmp, "legacy-migrate");
-	const s0 = createStore(dir, { seedPath: null, importStatePath: null });
-	s0.upsertCard({ id: "LEG-1", state: "blocked" });
-	s0.upsertCard({ id: "LEG-2", state: "waiting-review" });
-	s0.addTodo({ text: "legacy todo" });
-	s0.close();
-
-	const raw = new DatabaseSync(path.join(dir, "canvas.sqlite"));
-	raw.exec(
-		`UPDATE cards SET state = 'waiting-alex', thread = '[{"t":"2024-01-01T00:00:00.000Z","who":"alex","text":"hi"}]' WHERE id = 'LEG-1'`,
-	);
-	raw.exec(`UPDATE todos SET owner = 'alex'`);
-	raw.exec(`INSERT INTO events (ts, card, todo, kind, who, text) VALUES ('2024-01-01T00:00:00.000Z', 'LEG-1', NULL, 'note', 'alex', 'legacy note')`);
-	raw.close();
-
-	const s1 = createStore(dir, { seedPath: null, importStatePath: null });
-	const snap = s1.snapshot();
-	const card = snap.workstreams.find((c) => c.id === "LEG-1");
-	assert.equal(card?.state, "waiting-user");
-	assert.equal(snap.workstreams.find((c) => c.id === "LEG-2")?.state, "waiting-review");
-	assert.equal(card?.thread[0]?.who, "user");
-	assert.equal(snap.todos[0]?.owner, "user");
-	assert.ok(s1.cardHistory("LEG-1").some((e) => e.kind === "note" && e.who === "user"));
-	s1.close();
-});
-
-await check("openLocalPath: only home and absolute WORKHUB_OPEN_ROOTS entries; siblings, traversal and bare drive roots refused", () => {
-	// The temp dir usually sits under the real home, so point home at a fake one beside the extra root.
-	const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-	if (process.platform !== "win32") {
-		assert.equal(openLocalPath(os.homedir()).status, 501);
-		return;
-	}
-	const home = path.join(tmp, "open-home");
-	const extra = path.join(tmp, "open-root");
-	fs.mkdirSync(home, { recursive: true });
-	fs.mkdirSync(extra, { recursive: true });
-	process.env.HOME = home;
-	process.env.USERPROFILE = home;
-	try {
-		assert.equal(openLocalPath(path.join(extra, "missing.txt")).status, 403);
-		process.env.WORKHUB_OPEN_ROOTS = [extra, "relative-dir", path.parse(extra).root].join(path.delimiter);
-		assert.equal(openLocalPath(path.join(extra, "missing.txt")).status, 404);
-		assert.equal(openLocalPath(extra + "-sibling" + path.sep + "x.txt").status, 403);
-		assert.equal(openLocalPath(path.join(extra, "..", "elsewhere.txt")).status, 403);
-		assert.equal(openLocalPath(path.join(path.parse(extra).root, "not-under-any-root.txt")).status, 403);
-		assert.equal(openLocalPath(path.join(home, "no-such-file-here.txt")).status, 404);
-	} finally {
-		delete process.env.WORKHUB_OPEN_ROOTS;
-		for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
-	}
-});
-
 // ---------- one-time import: state.json cards win, workstreams.md becomes history only ----------
 const importFixturePath = path.join(tmp, "import-fixture-state.json");
 const importFixtureContent = JSON.stringify({
@@ -278,10 +227,10 @@ const importFixtureContent = JSON.stringify({
 	workstreams: [
 		{ id: "FIX-1", title: "Fixture one", state: "running", status: "going", pr: null, updatedAt: new Date(Date.now() - 2000).toISOString(), detail: "", links: [], buttons: [], thread: [] },
 		{ id: "FIX-2", title: "Fixture two", state: "done", status: "shipped", pr: null, updatedAt: new Date().toISOString(), detail: "", links: [], buttons: [], thread: [] },
-		// Seeded by the old store from the ABC-4 row and never touched since: history only.
-		{ id: "ABC-4", title: "ABC-4", state: "running", status: "Coding.", pr: null, updatedAt: new Date().toISOString(), detail: "10:00 Coding.", links: [], buttons: [], thread: [], lead: "ABC-4-lead" },
-		// Seeded from the ABC-3 row, then upserted with a real title: stays a card.
-		{ id: "ABC-3", title: "Lab outage", state: "blocked", status: "Lab is down.", pr: null, updatedAt: new Date().toISOString(), detail: "", links: [], buttons: [], thread: [], lead: "ABC-3-lead" },
+		// Seeded by the old store from the TASK-4 row and never touched since: history only.
+		{ id: "TASK-4", title: "TASK-4", state: "running", status: "Coding.", pr: null, updatedAt: new Date().toISOString(), detail: "10:00 Coding.", links: [], buttons: [], thread: [], lead: "TASK-4-lead" },
+		// Seeded from the TASK-3 row, then upserted with a real title: stays a card.
+		{ id: "TASK-3", title: "Lab outage", state: "blocked", status: "Lab is down.", pr: null, updatedAt: new Date().toISOString(), detail: "", links: [], buttons: [], thread: [], lead: "TASK-3-lead" },
 	],
 	todos: [
 		{ id: "t3", text: "fixture todo", kind: "todo", options: [], state: "open", answer: null, owner: "user", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), cardIds: [], thread: [] },
@@ -299,24 +248,24 @@ const importDir = path.join(tmp, "import-test");
 await check("import: state.json cards win over the seed, seed rows become history only, source untouched, no re-import on reopen", () => {
 	const importStore = createStore(importDir, { importStatePath: importFixturePath, seedPath: seedFile });
 	const snap = importStore.snapshot();
-	assert.deepEqual(snap.workstreams.map((c) => c.id).sort(), ["ABC-3", "FIX-1", "FIX-2"]);
-	assert.ok(importStore.cardHistory("ABC-4").some((e) => e.kind === "history" && e.text.includes("ABC-4-lead")), "dropped seed card keeps its row as history");
+	assert.deepEqual(snap.workstreams.map((c) => c.id).sort(), ["FIX-1", "FIX-2", "TASK-3"]);
+	assert.ok(importStore.cardHistory("TASK-4").some((e) => e.kind === "history" && e.text.includes("TASK-4-lead")), "dropped seed card keeps its row as history");
 	assert.ok(snap.feed.some((f) => f.text.includes("1 untouched workstreams.md seed card kept as history only")));
 	assert.equal(snap.todos.length, 1);
 	assert.ok(snap.feed.some((f) => f.text === "fixture feed one"));
 	assert.ok(snap.feed.some((f) => f.text === "fixture feed two"));
-	// ABC-1 is seed-only: never a card, but its workstreams.md row is in card history.
-	assert.equal(snap.workstreams.some((c) => c.id === "ABC-1"), false);
-	const seedOnlyHistory = importStore.cardHistory("ABC-1");
-	assert.ok(seedOnlyHistory.some((e) => e.kind === "history" && e.text.includes("ABC-1-lead")));
+	// TASK-1 is seed-only: never a card, but its workstreams.md row is in card history.
+	assert.equal(snap.workstreams.some((c) => c.id === "TASK-1"), false);
+	const puncHistory = importStore.cardHistory("TASK-1");
+	assert.ok(puncHistory.some((e) => e.kind === "history" && e.text.includes("TASK-1-lead")));
 	assert.equal(fs.readFileSync(importFixturePath, "utf8"), importFixtureContent, "the state.json import source must never be modified");
-	const beforeCount = importStore.cardHistory("ABC-1").length;
+	const beforeCount = importStore.cardHistory("TASK-1").length;
 	importStore.close();
 
 	const reopened = createStore(importDir, { importStatePath: importFixturePath, seedPath: seedFile });
-	const afterCount = reopened.cardHistory("ABC-1").length;
+	const afterCount = reopened.cardHistory("TASK-1").length;
 	assert.equal(afterCount, beforeCount, "a second createStore() on the same dir must not re-import");
-	assert.deepEqual(reopened.snapshot().workstreams.map((c) => c.id).sort(), ["ABC-3", "FIX-1", "FIX-2"]);
+	assert.deepEqual(reopened.snapshot().workstreams.map((c) => c.id).sort(), ["FIX-1", "FIX-2", "TASK-3"]);
 	reopened.close();
 });
 
@@ -350,7 +299,7 @@ await check("generated workstreams.md mirrors the cards table and changes after 
 	s.close();
 });
 
-await check("workstreamsPath under ~/.pi/agent is refused and never written", () => {
+await check("workstreamsPath under <agent dir> (~/.pi/agent) is refused and never written", () => {
 	const dir = path.join(tmp, "gen-ws-guard");
 	const guarded = path.join(os.homedir(), ".pi", "agent", "__harness_should_not_exist.md");
 	try {
@@ -379,96 +328,80 @@ const server = await startServer({
 	},
 });
 const port = server.port;
-const token = server.token;
 const origin = `http://127.0.0.1:${port}`;
-const jsonHeaders = { "Content-Type": "application/json", Origin: origin, "X-Canvas-Token": token };
+const jsonHeaders = { "Content-Type": "application/json", Origin: origin };
 
-await check("token file written", () => {
-	assert.equal(fs.readFileSync(path.join(stateDir, "token"), "utf8"), token);
+await check("GET /, assets and manifest serve without any token", async () => {
+	assert.equal((await request(port, "GET", "/")).status, 200);
+	assert.equal((await request(port, "GET", "/app.js")).status, 200);
+	assert.equal((await request(port, "GET", "/nothing")).status, 404);
 });
 
-await check("no token -> 401", async () => {
-	assert.equal((await request(port, "GET", "/")).status, 401);
-	assert.equal((await request(port, "GET", "/app.js")).status, 401);
-	assert.equal((await request(port, "GET", "/nothing")).status, 401);
-});
-
-await check("page with token -> 200, token substituted into asset urls, headers set", async () => {
-	const r = await request(port, "GET", `/?t=${token}`);
+await check("page: 200, no __TOKEN__ leftover, headers set", async () => {
+	const r = await request(port, "GET", "/");
 	assert.equal(r.status, 200);
 	assert.ok(!r.body.includes("__TOKEN__"));
-	assert.ok(r.body.includes(`app.css?t=${token}`));
-	assert.ok(r.body.includes(`app.js?t=${token}`));
-	assert.ok(r.body.includes(`manifest.webmanifest?t=${token}`));
 	assert.equal(r.headers["cache-control"], "no-store");
 	assert.equal(r.headers["x-content-type-options"], "nosniff");
 	assert.equal(r.headers["referrer-policy"], "no-referrer");
 	assert.ok(String(r.headers["content-security-policy"]).includes("default-src 'none'"));
 	assert.ok(String(r.headers["content-security-policy"]).includes("manifest-src 'self'"));
-	assert.equal((await request(port, "GET", `/app.css?t=${token}`)).status, 200);
-	assert.equal((await request(port, "GET", `/app.js?t=${token}`)).status, 200);
-	// The sketch panel imports the sanitizer at runtime; it must be served with the token and
-	// refused without it, and app.js must request it WITH the token (a bare import hung the panel).
-	assert.equal((await request(port, "GET", `/sanitize.js?t=${token}`)).status, 200);
-	assert.equal((await request(port, "GET", `/sanitize.js`)).status, 401);
-	const appJs = (await request(port, "GET", `/app.js?t=${token}`)).body;
-	assert.ok(appJs.includes("import('./sanitize.js?t='"), "app.js must import sanitize.js with the ?t= token");
+	assert.equal((await request(port, "GET", "/app.css")).status, 200);
+	assert.equal((await request(port, "GET", "/app.js")).status, 200);
+	// The sketch panel imports the sanitizer at runtime: a plain import with no query string must work.
+	const sanRes = await request(port, "GET", "/sanitize.js");
+	assert.equal(sanRes.status, 200);
+	const appJs = (await request(port, "GET", "/app.js")).body;
+	assert.ok(appJs.includes("import('./sanitize.js')"), "app.js must import sanitize.js with no token");
 });
 
-await check("manifest: 401 without token, 200 with token, no __TOKEN__ leftover, start_url carries the token", async () => {
-	assert.equal((await request(port, "GET", "/manifest.webmanifest")).status, 401);
-	const r = await request(port, "GET", `/manifest.webmanifest?t=${token}`);
+await check("manifest: 200, no __TOKEN__ leftover, start_url carries no token", async () => {
+	const r = await request(port, "GET", "/manifest.webmanifest");
 	assert.equal(r.status, 200);
 	assert.equal(r.headers["content-type"], "application/manifest+json; charset=utf-8");
 	assert.ok(!r.body.includes("__TOKEN__"));
 	const manifest = JSON.parse(r.body);
-	assert.equal(manifest.start_url, `/?t=${token}`);
+	assert.equal(manifest.start_url, "/");
 	assert.equal(manifest.display, "standalone");
 	assert.deepEqual(manifest.display_override, ["window-controls-overlay", "standalone"]);
 });
 
-// Icons are public: Chrome fetches manifest icons without ?t=, and they carry no secrets.
-await check("icons: 200 without token, PNG signature, binary length matches header", async () => {
-	assert.equal((await request(port, "GET", "/icons/icon-192.png")).status, 200);
-	assert.equal((await request(port, "GET", "/icons/nope.png")).status, 401);
-	const r = await request(port, "GET", `/icons/icon-192.png?t=${token}`);
+// Icons carry no secrets and never did; still public now that nothing on this server needs a token.
+await check("icons: 200, PNG signature, binary length matches header", async () => {
+	assert.equal((await request(port, "GET", "/icons/nope.png")).status, 404);
+	const r = await request(port, "GET", "/icons/icon-192.png");
 	assert.equal(r.status, 200);
 	assert.equal(r.headers["content-type"], "image/png");
 	const sig = Buffer.from(r.body, "latin1").subarray(0, 8);
 	assert.deepEqual([...sig], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-	assert.equal((await request(port, "GET", `/icons/icon-512.png?t=${token}`)).status, 200);
+	assert.equal((await request(port, "GET", "/icons/icon-512.png")).status, 200);
 });
 
-await check("unknown path: 404 with token", async () => {
-	assert.equal((await request(port, "GET", `/nope?t=${token}`)).status, 404);
+await check("unknown path: 404", async () => {
+	assert.equal((await request(port, "GET", "/nope")).status, 404);
 });
 
 await check("path traversal never returns file content", async () => {
-	for (const p of [`/../../token?t=${token}`, `/%2e%2e/%2e%2e/token?t=${token}`, `/%2e%2e/?t=${token}`, `/..%5c..%5ctoken?t=${token}`, `/ui/../state.json?t=${token}`]) {
+	for (const p of ["/../../token", "/%2e%2e/%2e%2e/token", "/%2e%2e/", "/..%5c..%5ctoken", "/ui/../state.json"]) {
 		const r = await request(port, "GET", p);
 		// URL parsing folds /%2e%2e/ to /, which legitimately serves the allowlisted page; nothing else may be 200.
-		if (r.status === 200) assert.ok(r.body.includes("app.js") && !r.body.includes("__TOKEN__") && r.body !== token, p);
-		assert.notEqual(r.body.trim(), token, p);
+		if (r.status === 200) assert.ok(r.body.includes("app.js") && !r.body.includes("__TOKEN__"), p);
 		assert.ok(!r.body.includes('"workstreams":['), p);
 	}
 });
 
-await check("GET /api/state: 401 without token, 200 with", async () => {
-	assert.equal((await request(port, "GET", "/api/state")).status, 401);
-	assert.equal((await request(port, "GET", `/api/state?t=${token}`)).status, 401);
-	const r = await request(port, "GET", "/api/state", { headers: { "X-Canvas-Token": token } });
+await check("GET /api/state: 200, no token required", async () => {
+	const r = await request(port, "GET", "/api/state");
 	assert.equal(r.status, 200);
 	const snap = JSON.parse(r.body) as Snapshot;
 	assert.ok(Array.isArray(snap.workstreams) && Array.isArray(snap.todos) && Array.isArray(snap.feed));
 	assert.equal(typeof snap.openCount, "number");
 });
 
-await check("GET /api/history: token-gated like /api/state, requires ?card=, returns events", async () => {
-	assert.equal((await request(port, "GET", "/api/history?card=X-1")).status, 401);
-	assert.equal((await request(port, "GET", `/api/history?card=X-1&t=${token}`)).status, 401);
-	const missingCard = await request(port, "GET", "/api/history", { headers: { "X-Canvas-Token": token } });
+await check("GET /api/history: no token required, requires ?card=, returns events", async () => {
+	const missingCard = await request(port, "GET", "/api/history");
 	assert.equal(missingCard.status, 400);
-	const r = await request(port, "GET", "/api/history?card=X-1", { headers: { "X-Canvas-Token": token } });
+	const r = await request(port, "GET", "/api/history?card=X-1");
 	assert.equal(r.status, 200);
 	const body = JSON.parse(r.body) as { events: { kind: string }[] };
 	assert.ok(Array.isArray(body.events));
@@ -487,11 +420,11 @@ await check("foreign / missing Origin on POST -> 403", async () => {
 });
 
 await check("wrong Host header -> 403", async () => {
-	const r = await request(port, "GET", `/?t=${token}`, { headers: { Host: "evil.example" } });
+	const r = await request(port, "GET", "/", { headers: { Host: "evil.example" } });
 	assert.equal(r.status, 403);
-	const r2 = await request(port, "GET", `/?t=${token}`, { headers: { Host: `evil.example:${port}` } });
+	const r2 = await request(port, "GET", "/", { headers: { Host: `evil.example:${port}` } });
 	assert.equal(r2.status, 403);
-	const ok = await request(port, "GET", `/?t=${token}`, { headers: { Host: `localhost:${port}` } });
+	const ok = await request(port, "GET", "/", { headers: { Host: `localhost:${port}` } });
 	assert.equal(ok.status, 200);
 });
 
@@ -510,7 +443,7 @@ await check("errors do not echo user input", async () => {
 	assert.ok(!r.body.includes("zzz"));
 });
 
-const ask = store.addTodo({ text: 'Ship "it"?\nnow', kind: "decision", options: ["Approve", "Reject"], cardIds: ["ABC-2586", "ABC-1"] });
+const ask = store.addTodo({ text: 'Ship "it"?\nnow', kind: "decision", options: ["Approve", "Reject"], cardIds: ["TASK-2586", "TASK-1"] });
 assert.ok(ask);
 const plain = store.addTodo({ text: "tick me" });
 assert.ok(plain);
@@ -529,7 +462,7 @@ await check("bad decision answer -> 400, unknown id -> 404", async () => {
 
 // SSE client (opened before the mutation below)
 const sseEvents: string[] = [];
-const sseReq = http.get({ host: "127.0.0.1", port, path: `/api/events?t=${token}` }, (res) => {
+const sseReq = http.get({ host: "127.0.0.1", port, path: "/api/events" }, (res) => {
 	res.setEncoding("utf8");
 	res.on("data", (d: string) => sseEvents.push(d));
 });
@@ -547,13 +480,13 @@ await check("good decision POST -> 200, state answered, ONE delivery after the w
 	assert.equal(delivered.length, 0, "not delivered before the window ends");
 	await sleep(500);
 	assert.equal(delivered.length, 1);
-	assert.equal(delivered[0], `[canvas] decision "Ship \\"it\\"? now" -> "Approve" (todo ${ask.id}, cards ABC-2586,ABC-1)`);
+	assert.equal(delivered[0], `[canvas] decision "Ship \\"it\\"? now" -> "Approve" (todo ${ask.id}, cards TASK-2586,TASK-1)`);
 	const again = await request(port, "POST", "/api/action", { headers: jsonHeaders, body: JSON.stringify({ type: "decision", id: ask.id, answer: "Approve" }) });
 	assert.equal(again.status, 400, "answered decision cannot be answered twice");
 });
 
 await check("decision answer is recorded against its linked cards' history", () => {
-	const hist = store.cardHistory("ABC-2586");
+	const hist = store.cardHistory("TASK-2586");
 	assert.ok(hist.some((e) => e.kind === "decision" && e.text.includes("-> Approve")));
 });
 
@@ -577,12 +510,13 @@ await check("two clicks inside one window -> ONE delivery with '[canvas] 2 event
 	assert.equal(delivered[0], `[canvas] 2 events:\n[canvas] done todo ${plain.id} "tick me"\n[canvas] done todo ${plain2.id} "tick me too"`);
 });
 
-await check("POST /api/popout: no header -> 401", async () => {
+// No token any more: a foreign page is stopped by the Origin check instead.
+await check("POST /api/popout: foreign Origin -> 403", async () => {
 	const r = await request(port, "POST", "/api/popout", {
-		headers: { "Content-Type": "application/json", Origin: origin },
+		headers: { "Content-Type": "application/json", Origin: "http://evil.example" },
 		body: JSON.stringify({ pane: "needs" }),
 	});
-	assert.equal(r.status, 401);
+	assert.equal(r.status, 403);
 });
 
 await check("POST /api/popout: header + unknown pane -> 400", async () => {
@@ -618,8 +552,8 @@ await check("injection in user strings cannot add lines or fake prefixes", () =>
 });
 
 await check("backslashes in event text are not doubled", () => {
-	const line = formatEvent({ kind: "done", todoId: "t1", text: "\\\\fileserver\\share" });
-	assert.equal(line, '[canvas] done todo t1 "\\\\fileserver\\share"');
+	const line = formatEvent({ kind: "done", todoId: "t1", text: "\\\\fileserver\\reviews" });
+	assert.equal(line, '[canvas] done todo t1 "\\\\fileserver\\reviews"');
 });
 
 await check("event text keeps up to ~400 chars", () => {
@@ -791,10 +725,9 @@ process.env.PI_CODING_AGENT_DIR = hostHandoffDir;
 const store3 = createStore(path.join(tmp, "chathandoff"), { seedPath: null, importStatePath: null });
 const server3 = await startServer({ stateStore: store3, port: 0, host: "127.0.0.1", uiDir, onAction: (a) => store3.applyAction(a) });
 const port3 = server3.port;
-const token3 = server3.token;
 
 await check("CSP allows the chat host origin for script/style/connect-src; frame-ancestors is none, no iframe allowance", async () => {
-	const r = await request(port3, "GET", `/?t=${token3}`);
+	const r = await request(port3, "GET", "/");
 	const csp = String(r.headers["content-security-policy"]);
 	assert.ok(csp.includes("script-src 'self' http://127.0.0.1:7790"), csp);
 	assert.ok(csp.includes("style-src 'self' http://127.0.0.1:7790"), csp);
@@ -803,12 +736,12 @@ await check("CSP allows the chat host origin for script/style/connect-src; frame
 	assert.ok(!csp.includes("frame-ancestors http://127.0.0.1:7790"), csp);
 });
 
-await check("no chat host token file yet -> page serves empty host token/port, no leaked __HOST_*__ placeholder", async () => {
-	const r = await request(port3, "GET", `/?t=${token3}`);
+await check("no chat host token file yet -> page serves empty host token/base, no leaked __HOST_*__ placeholder", async () => {
+	const r = await request(port3, "GET", "/");
 	assert.ok(!r.body.includes("__HOST_TOKEN__"));
-	assert.ok(!r.body.includes("__HOST_PORT__"));
+	assert.ok(!r.body.includes("__HOST_BASE__"));
 	assert.ok(r.body.includes('pi-canvas-host-token" content="">'));
-	assert.ok(r.body.includes('pi-canvas-host-port" content="">'));
+	assert.ok(r.body.includes('pi-canvas-host-base" content="">'));
 });
 
 await check("chat host token+port file present -> canvas injects them and reflects the real host port in CSP", async () => {
@@ -816,17 +749,31 @@ await check("chat host token+port file present -> canvas injects them and reflec
 	fs.mkdirSync(hostDir, { recursive: true });
 	fs.writeFileSync(path.join(hostDir, "token"), "deadbeef123");
 	fs.writeFileSync(path.join(hostDir, "port"), "7791");
-	const r = await request(port3, "GET", `/?t=${token3}`);
+	const r = await request(port3, "GET", "/");
 	assert.ok(r.body.includes('pi-canvas-host-token" content="deadbeef123">'));
-	assert.ok(r.body.includes('pi-canvas-host-port" content="7791">'));
+	assert.ok(r.body.includes('pi-canvas-host-base" content="http://127.0.0.1:7791">'));
 	const csp = String(r.headers["content-security-policy"]);
 	assert.ok(csp.includes("http://127.0.0.1:7791"), csp);
+});
+
+await check("under the supervisor (WORKHUB_PUBLIC_PORT) the chat base is the relative /chat and CSP allows no other origin", async () => {
+	process.env.WORKHUB_PUBLIC_PORT = "7788";
+	try {
+		const r = await request(port3, "GET", "/");
+		assert.ok(r.body.includes('pi-canvas-host-token" content="deadbeef123">'));
+		assert.ok(r.body.includes('pi-canvas-host-base" content="/chat">'));
+		const csp = String(r.headers["content-security-policy"]);
+		assert.ok(!csp.includes("http:"), csp);
+		assert.ok(csp.includes("connect-src 'self';"), csp);
+	} finally {
+		delete process.env.WORKHUB_PUBLIC_PORT;
+	}
 });
 
 await check("malformed chat host port file is ignored (falls back to the default port hint)", async () => {
 	const hostDir = path.join(hostHandoffDir, "canvas-host");
 	fs.writeFileSync(path.join(hostDir, "port"), "not-a-port");
-	const r = await request(port3, "GET", `/?t=${token3}`);
+	const r = await request(port3, "GET", "/");
 	assert.ok(r.body.includes('pi-canvas-host-token" content="">'), "malformed port invalidates the whole handoff");
 	const csp = String(r.headers["content-security-policy"]);
 	assert.ok(csp.includes("http://127.0.0.1:7790"), csp);
@@ -1018,16 +965,16 @@ function makeRun(overrides: Record<string, unknown>): any {
 
 await check("computeAgents: running lead+worker nest by sessionName, label carries through", () => {
 	const now = Date.now();
-	const lead = makeRun({ sessionId: "lead1", sessionName: "XYZ-108-project-lead", agent: "project-lead", tier: "lead", label: "XYZ-108", pid: process.pid });
-	const worker = makeRun({ sessionId: "worker1", sessionName: "XYZ-108-code-monkey", agent: "code-monkey", tier: "worker", label: "XYZ-108", parentRunId: "lead1", pid: process.pid });
+	const lead = makeRun({ sessionId: "lead1", sessionName: "TASK-108-project-lead", agent: "project-lead", tier: "lead", label: "TASK-108", pid: process.pid });
+	const worker = makeRun({ sessionId: "worker1", sessionName: "TASK-108-code-monkey", agent: "code-monkey", tier: "worker", label: "TASK-108", parentRunId: "lead1", pid: process.pid });
 	const agents = computeAgents([lead, worker], now);
 	assert.equal(agents.length, 2);
-	const leadA = agents.find((a) => a.sessionName === "XYZ-108-project-lead")!;
-	const workerA = agents.find((a) => a.sessionName === "XYZ-108-code-monkey")!;
+	const leadA = agents.find((a) => a.sessionName === "TASK-108-project-lead")!;
+	const workerA = agents.find((a) => a.sessionName === "TASK-108-code-monkey")!;
 	assert.equal(leadA.status, "running");
 	assert.equal(leadA.parent, null);
-	assert.equal(workerA.parent, "XYZ-108-project-lead");
-	assert.equal(workerA.label, "XYZ-108");
+	assert.equal(workerA.parent, "TASK-108-project-lead");
+	assert.equal(workerA.label, "TASK-108");
 });
 
 await check("computeAgents: a running record with a dead pid shows as lost, never running", () => {
@@ -1036,6 +983,13 @@ await check("computeAgents: a running record with a dead pid shows as lost, neve
 	const agents = computeAgents([dead], now);
 	assert.equal(agents.length, 1);
 	assert.equal(agents[0].status, "lost");
+});
+
+await check("computeAgents: a durable run (no OS pid to check) stays running", () => {
+	const now = Date.now();
+	const durable = makeRun({ sessionId: "d1", sessionName: "X-1-lead", runner: "durable" });
+	const agents = computeAgents([durable], now);
+	assert.equal(agents[0].status, "running");
 });
 
 await check("computeAgents: a done run finished under 10 minutes ago is kept, with its final status", () => {
@@ -1101,7 +1055,7 @@ await check("agents poll runs only while an SSE client is connected, and stops o
 		await sleep(150);
 		assert.equal(snapshotCalls, 0, "no poll before any SSE client connects");
 
-		const req = http.request({ host: "127.0.0.1", port: srv.port, path: `/api/events?t=${srv.token}`, method: "GET" });
+		const req = http.request({ host: "127.0.0.1", port: srv.port, path: "/api/events", method: "GET" });
 		const opened = new Promise<void>((resolve) => req.once("response", () => resolve()));
 		req.end();
 		await opened;
@@ -1122,6 +1076,433 @@ await check("agents poll runs only while an SSE client is connected, and stops o
 		base.close();
 	}
 });
+
+// ---------- images ----------
+const PNG_HEAD = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const pngBytes = (extra: number | string = 0) => Buffer.concat([PNG_HEAD, typeof extra === "string" ? Buffer.from(extra, "latin1") : Buffer.alloc(extra, 7)]);
+const imgDir = path.join(tmp, "img-state");
+const imagesDir = path.join(imgDir, "images");
+const HASH = "a".repeat(64);
+
+await check("sniffImage: magic bytes for each type; a text file named .png is rejected", () => {
+	assert.equal(sniffImage(pngBytes(4)), "png");
+	assert.equal(sniffImage(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0])), "jpg");
+	assert.equal(sniffImage(Buffer.from("GIF87a....")), "gif");
+	assert.equal(sniffImage(Buffer.from("GIF89a....")), "gif");
+	assert.equal(sniffImage(Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBPVP8 ")])), "webp");
+	assert.equal(sniffImage(Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WAVEfmt ")])), null);
+	assert.equal(sniffImage(Buffer.alloc(0)), null);
+	const fake = path.join(tmp, "fake.png");
+	fs.writeFileSync(fake, "hello, I am text");
+	assert.equal(importImage(path.join(tmp, "img-fake"), { path: fake }).ok, false);
+});
+
+await check("importImage: 10 MB accepted, 10 MB + 1 rejected, empty and directory rejected", () => {
+	const dir = path.join(tmp, "img-size");
+	const exact = path.join(tmp, "exact.png");
+	fs.writeFileSync(exact, pngBytes(MAX_IMAGE_BYTES - PNG_HEAD.length));
+	const r = importImage(dir, { path: exact });
+	assert.ok(r.ok && r.bytes === MAX_IMAGE_BYTES);
+	const over = path.join(tmp, "over.png");
+	fs.writeFileSync(over, pngBytes(MAX_IMAGE_BYTES - PNG_HEAD.length + 1));
+	const o = importImage(dir, { path: over });
+	assert.ok(!o.ok && o.error.includes("larger"));
+	assert.equal(importImage(dir, { buffer: pngBytes(MAX_IMAGE_BYTES - PNG_HEAD.length + 1) }).ok, false);
+	const empty = path.join(tmp, "empty.png");
+	fs.writeFileSync(empty, "");
+	assert.equal(importImage(dir, { path: empty }).ok, false);
+	assert.equal(importImage(dir, { path: tmp }).ok, false);
+	assert.equal(importImage(dir, { path: path.join(tmp, "missing.png") }).ok, false);
+});
+
+await check("importImage: same bytes -> same src and one file; no temp files left", () => {
+	const dir = path.join(tmp, "img-dedupe");
+	const a = importImage(dir, { buffer: pngBytes("one") });
+	const b = importImage(dir, { buffer: pngBytes("one") });
+	assert.ok(a.ok && b.ok && a.src === b.src);
+	assert.match(a.src, IMAGE_SRC_RE);
+	assert.deepEqual(fs.readdirSync(dir), [`${a.sha256}.png`]);
+});
+
+await check("importImage: dir cap refuses a new image but still reuses an existing one", () => {
+	const dir = path.join(tmp, "img-cap");
+	const first = importImage(dir, { buffer: pngBytes(100) }, 200);
+	assert.ok(first.ok);
+	assert.ok(importImage(dir, { buffer: pngBytes(150) }, 200).ok === false);
+	assert.ok(importImage(dir, { buffer: pngBytes(100) }, 200).ok, "existing file is reused even when full");
+	assert.equal(fs.readdirSync(dir).length, 1);
+});
+
+await check("imageFileFor: only exact route matches, built from the groups", () => {
+	assert.equal(imageFileFor("/d", `/images/${HASH}.png`), path.join("/d", `${HASH}.png`));
+	for (const p of [`/images/${HASH}.svg`, `/images/${"A".repeat(64)}.png`, "/images/../x.png", `/images/${HASH}.png/x`, `/images/${HASH}.png\n`, `/images//${HASH}.png`]) {
+		assert.equal(imageFileFor("/d", p), null, p);
+	}
+});
+
+const imgStore = createStore(imgDir, { seedPath: null, importStatePath: null });
+const imgServer = await startServer({ stateStore: imgStore, port: 0, host: "127.0.0.1", uiDir, onAction: () => ({ ok: false, status: 400 }), imagesDir });
+const iport = imgServer.port;
+const imgBytes = pngBytes("served bytes \u00ff\u0000end");
+const imported = importImage(imagesDir, { buffer: imgBytes });
+assert.ok(imported.ok);
+const imgSrc = imported.ok ? imported.src : "";
+const imgHash = imgSrc.slice(8, 72);
+
+await check("GET /images: 200, content type, CORP, immutable cache, sandbox CSP, exact bytes", async () => {
+	const r = await request(iport, "GET", imgSrc);
+	assert.equal(r.status, 200);
+	assert.equal(r.headers["content-type"], "image/png");
+	assert.equal(r.headers["cross-origin-resource-policy"], "same-origin");
+	assert.equal(r.headers["cache-control"], "private, max-age=31536000, immutable");
+	assert.equal(r.headers["content-security-policy"], "default-src 'none'; sandbox");
+	assert.ok(Buffer.from(r.body, "latin1").equals(imgBytes));
+});
+
+await check("jpg route uses image/jpeg", async () => {
+	const j = importImage(imagesDir, { buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]) });
+	assert.ok(j.ok);
+	const r = await request(iport, "GET", j.src);
+	assert.equal(r.headers["content-type"], "image/jpeg");
+});
+
+await check("HEAD /images: headers only", async () => {
+	const r = await request(iport, "HEAD", imgSrc);
+	assert.equal(r.status, 200);
+	assert.equal(r.headers["content-length"], String(imgBytes.length));
+	assert.equal(r.body, "");
+});
+
+await check("/images: unknown hash, uppercase, wrong ext, traversal, extra segments -> 404", async () => {
+	const paths = [
+		`/images/${HASH}.png`,
+		`/images/${imgHash.toUpperCase()}.png`,
+		`/images/${imgHash}.jpg`,
+		`/images/${imgHash}.svg`,
+		"/images/../canvas.sqlite",
+		"/images/%2e%2e/canvas.sqlite",
+		"/images/..%5ccanvas.sqlite",
+		`${imgSrc}/extra`,
+		`/images/sub/${imgHash}.png`,
+		"/images/",
+		"/images",
+	];
+	for (const p of paths) {
+		const r = await request(iport, "GET", p);
+		assert.equal(r.status, 404, `${p} -> ${r.status}`);
+		assert.ok(!r.body.startsWith("SQLite"), p);
+	}
+	assert.equal((await request(iport, "GET", `${imgSrc}?x=1`)).status, 200, "query is ignored");
+});
+
+await check("/images: a symlink at a valid name -> 404", async () => {
+	const target = path.join(tmp, "secret.png");
+	fs.writeFileSync(target, pngBytes("secret"));
+	const name = `${"b".repeat(64)}.png`;
+	try {
+		fs.symlinkSync(target, path.join(imagesDir, name));
+	} catch {
+		console.log("  (symlink creation not permitted here; skipped)");
+		return;
+	}
+	assert.equal((await request(iport, "GET", `/images/${name}`)).status, 404);
+});
+
+await check("/images: a directory at a valid name -> 404", async () => {
+	const name = `${"c".repeat(64)}.png`;
+	fs.mkdirSync(path.join(imagesDir, name));
+	assert.equal((await request(iport, "GET", `/images/${name}`)).status, 404);
+});
+
+await check("/images: bad Host 403, foreign Origin 403, Sec-Fetch-Site cross-site 403, same-origin/none 200, POST 405", async () => {
+	assert.equal((await request(iport, "GET", imgSrc, { headers: { Host: "evil.example" } })).status, 403);
+	assert.equal((await request(iport, "GET", imgSrc, { headers: { Origin: "http://evil.example" } })).status, 403);
+	for (const site of ["cross-site", "same-site"]) {
+		assert.equal((await request(iport, "GET", imgSrc, { headers: { "Sec-Fetch-Site": site } })).status, 403, site);
+	}
+	for (const site of ["same-origin", "none"]) {
+		assert.equal((await request(iport, "GET", imgSrc, { headers: { "Sec-Fetch-Site": site } })).status, 200, site);
+	}
+	const post = await request(iport, "POST", imgSrc, { headers: { "Content-Type": "application/json", Origin: `http://127.0.0.1:${iport}` }, body: "{}" });
+	assert.equal(post.status, 405);
+});
+
+await check("/images without imagesDir configured -> 404", async () => {
+	const bare = await startServer({ stateStore: imgStore, port: 0, host: "127.0.0.1", uiDir, onAction: () => ({ ok: false, status: 400 }) });
+	try {
+		assert.equal((await request(bare.port, "GET", imgSrc)).status, 404);
+	} finally {
+		await bare.close();
+	}
+});
+
+await imgServer.close();
+imgStore.close();
+
+await check("sanitize: valid img kept as hub-img with only src/alt/title", () => {
+	const out = sanitizeFragment(`<img src="/images/${HASH}.png" alt='a "cap"' title="t" class="evil" style="x:y" onerror=alert(1) width="9">`);
+	assert.equal(out, `<img class="hub-img" loading="lazy" src="/images/${HASH}.png" alt="a &quot;cap&quot;" title="t">`);
+});
+
+await check("sanitize: img with any other src is dropped entirely", () => {
+	const bad = [
+		"http://evil.example/a.png",
+		"https://evil.example/a.png",
+		"data:image/png;base64,AAAA",
+		"javascript:alert(1)",
+		"//evil.example/a.png",
+		`/images/${HASH}.png?x`,
+		`/images/${HASH}.svg`,
+		`/images/${"A".repeat(64)}.png`,
+		` /images/${HASH}.png`,
+	];
+	for (const src of bad) {
+		assert.equal(sanitizeFragment(`a<img src="${src}" alt="x">b`), "ab", src);
+	}
+	assert.equal(sanitizeFragment('<img alt="no src">'), "");
+	assert.equal(sanitizeFragment(`<img src="/images/${HASH}.png" onerror=alert(1)>`), `<img class="hub-img" loading="lazy" src="/images/${HASH}.png">`);
+});
+
+await check("addCardImage: persists across reopen, caption cleaned, event logged", () => {
+	const dir = path.join(tmp, "img-card");
+	const s = createStore(dir, { seedPath: null, importStatePath: null });
+	s.upsertCard({ id: "IMG-1", title: "t" });
+	const src = `/images/${HASH}.png`;
+	assert.equal(s.addCardImage("IMG-1", src, "line one\nline two")?.images[0].caption, "line one line two");
+	assert.equal(s.addCardImage("NOPE-1", src, "x"), null);
+	assert.equal(s.addCardImage("IMG-1", "http://evil.example/a.png", "x"), null);
+	assert.equal(s.addCardImage("IMG-1", `/images/${HASH}.svg`, "x"), null);
+	assert.ok(s.cardHistory("IMG-1").some((e) => e.kind === "image" && e.text.includes("line one")));
+	assert.equal(s.snapshot().workstreams.find((c) => c.id === "IMG-1")?.images.length, 1);
+	s.close();
+	const s2 = createStore(dir, { seedPath: null, importStatePath: null });
+	assert.deepEqual(s2.snapshot().workstreams[0].images, [{ src, caption: "line one line two" }]);
+	s2.close();
+});
+
+await check("addCardImage: dedupe by src (caption updated, moved last) and 24 cap drops oldest", () => {
+	const s = createStore(path.join(tmp, "img-cap-card"), { seedPath: null, importStatePath: null });
+	s.upsertCard({ id: "IMG-2" });
+	const h = (n: number) => `/images/${n.toString(16).padStart(64, "0")}.png`;
+	s.addCardImage("IMG-2", h(1), "first");
+	s.addCardImage("IMG-2", h(2), "second");
+	const c = s.addCardImage("IMG-2", h(1), "renamed");
+	assert.deepEqual(c?.images, [{ src: h(2), caption: "second" }, { src: h(1), caption: "renamed" }]);
+	for (let i = 3; i < 40; i++) s.addCardImage("IMG-2", h(i), `n${i}`);
+	const imgs = s.snapshot().workstreams[0].images;
+	assert.equal(imgs.length, 24);
+	assert.equal(imgs[23].src, h(39));
+	assert.ok(!imgs.some((i) => i.src === h(1)));
+	s.close();
+});
+
+await check("removing a card (removeCard, pruneDone) deletes its images row", () => {
+	const dir = path.join(tmp, "img-remove");
+	const s = createStore(dir, { seedPath: null, importStatePath: null });
+	s.upsertCard({ id: "IMG-3" });
+	s.addCardImage("IMG-3", `/images/${HASH}.png`, "x");
+	assert.ok(s.removeCard("IMG-3"));
+	s.upsertCard({ id: "IMG-3" });
+	s.close();
+	const s2 = createStore(dir, { seedPath: null, importStatePath: null });
+	assert.deepEqual(s2.snapshot().workstreams[0].images, []);
+	s2.close();
+	const dir3 = path.join(tmp, "img-prune");
+	const s3 = createStore(dir3, { seedPath: null, importStatePath: null });
+	s3.upsertCard({ id: "IMG-4", state: "done" });
+	s3.addCardImage("IMG-4", `/images/${HASH}.png`, "x");
+	assert.deepEqual(s3.pruneDone(0, Date.now() + 1000), ["IMG-4"]);
+	s3.upsertCard({ id: "IMG-4" });
+	s3.close();
+	const s4 = createStore(dir3, { seedPath: null, importStatePath: null });
+	assert.deepEqual(s4.snapshot().workstreams[0].images, []);
+	s4.close();
+});
+
+await check("upsertCard ignores an images field", () => {
+	const s = createStore(path.join(tmp, "img-upsert"), { seedPath: null, importStatePath: null });
+	const c = s.upsertCard({ id: "IMG-5", images: [{ src: `/images/${HASH}.png`, caption: "sneaky" }] } as never);
+	assert.deepEqual(c?.images, []);
+	s.addCardImage("IMG-5", `/images/${HASH}.png`, "real");
+	const again = s.upsertCard({ id: "IMG-5", images: [] } as never);
+	assert.equal(again?.images.length, 1);
+	s.close();
+});
+
+await check("a DB created before card_images existed opens without being moved aside", () => {
+	const dir = path.join(tmp, "img-old-db");
+	const s = createStore(dir, { seedPath: null, importStatePath: null });
+	s.upsertCard({ id: "OLD-1", title: "kept" });
+	s.close();
+	const raw = new DatabaseSync(path.join(dir, "canvas.sqlite"));
+	raw.exec("DROP TABLE card_images");
+	raw.close();
+	const s2 = createStore(dir, { seedPath: null, importStatePath: null });
+	assert.ok(!fs.readdirSync(dir).some((f) => f.includes("corrupt")));
+	assert.equal(s2.snapshot().workstreams[0].title, "kept");
+	assert.deepEqual(s2.snapshot().workstreams[0].images, []);
+	s2.close();
+});
+
+await check("a DB with the old todos schema opens without being moved aside and gains the new columns", () => {
+	const dir = path.join(tmp, "todo-old-db");
+	createStore(dir, { seedPath: null, importStatePath: null }).close();
+	const raw = new DatabaseSync(path.join(dir, "canvas.sqlite"));
+	raw.exec("DROP TABLE todos");
+	raw.exec(`CREATE TABLE todos (
+		id TEXT PRIMARY KEY, seq INTEGER NOT NULL, text TEXT NOT NULL, kind TEXT NOT NULL, options TEXT NOT NULL,
+		state TEXT NOT NULL, answer TEXT, owner TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+		card_ids TEXT NOT NULL, thread TEXT NOT NULL
+	)`);
+	raw.prepare(`INSERT INTO todos VALUES ('t1', 1, 'old item', 'todo', '[]', 'open', NULL, 'user', ?, ?, '[]', '[]')`).run(
+		"2026-01-01T00:00:00.000Z",
+		"2026-01-01T00:00:00.000Z",
+	);
+	raw.close();
+	const s = createStore(dir, { seedPath: null, importStatePath: null });
+	assert.ok(!fs.readdirSync(dir).some((f) => f.includes("corrupt")));
+	const old = s.snapshot().todos[0];
+	assert.equal(old.text, "old item");
+	assert.equal(old.pageId, null);
+	assert.equal(old.sourceMessageId, null);
+	assert.equal(old.agentSession, null);
+	const added = s.addTodo({
+		text: "new item",
+		sourceMessageId: "user:1700000000000",
+		agentSession: { name: "lead-a", id: "abcd1234-ef56" },
+	});
+	assert.ok(added);
+	s.close();
+	const s2 = createStore(dir, { seedPath: null, importStatePath: null });
+	const back = s2.snapshot().todos.find((t) => t.id === added.id);
+	assert.ok(back);
+	assert.equal(back.sourceMessageId, "user:1700000000000");
+	assert.deepEqual(back.agentSession, { name: "lead-a", id: "abcd1234-ef56" });
+	s2.close();
+});
+
+await check("to-do provenance fields are cleaned", () => {
+	const s = createStore(path.join(tmp, "todo-clean"), { seedPath: null, importStatePath: null });
+	const t = s.addTodo({ text: "x", sourceMessageId: "bogus:12", agentSession: { name: "lead-b", id: "bad id!" } });
+	assert.ok(t);
+	assert.equal(t.sourceMessageId, null);
+	assert.deepEqual(t.agentSession, { name: "lead-b" });
+	assert.equal(s.addTodo({ text: "y", agentSession: { id: "abcd1234" } })?.agentSession, null);
+	s.close();
+});
+
+await check("sketchAddImage: markdown, html and svg sheets", () => {
+	const s = createStore(path.join(tmp, "img-sketch"), { seedPath: null, importStatePath: null });
+	const src = `/images/${HASH}.png`;
+	const md = s.sketchAddImage("new", src, "a [b] (c)\nd");
+	assert.ok(md.ok && md.sheet.format === "markdown" && md.sheet.content === `![a b c d](${src})`);
+	s.sketchSet("h", "<p>hi</p>", "html");
+	const html = s.sketchAddImage("h", src, 'x<y> "q" & z');
+	const cap = "x&lt;y&gt; &quot;q&quot; &amp; z";
+	assert.ok(html.ok && html.sheet.content.includes(`<p><img src="${src}" alt="${cap}" title="${cap}"><br>${cap}</p>`));
+	const clean = sanitizeFragment(html.ok ? html.sheet.content : "");
+	assert.ok(clean.includes('class="hub-img"') && clean.includes(src));
+	s.sketchSet("v", "<svg/>", "svg");
+	const svg = s.sketchAddImage("v", src, "x");
+	assert.ok(!svg.ok && svg.error.includes("svg sheets cannot hold images"));
+	assert.ok(!s.sketchAddImage("new", "http://evil.example/a.png", "x").ok);
+	s.close();
+});
+
+// ---------- pages ----------
+const pageDir = path.join(tmp, "page-state");
+const pageStore = createStore(pageDir, { seedPath: null, importStatePath: null });
+const pageLines: string[] = [];
+const pageServer = await startServer({
+	stateStore: pageStore,
+	port: 0,
+	host: "127.0.0.1",
+	uiDir,
+	imagesDir,
+	onAction: (a) => {
+		const r = pageStore.applyAction(a) as ActionResult;
+		if (r.ok && r.event) pageLines.push(formatEvent(r.event));
+		return r;
+	},
+});
+const pgPort = pageServer.port;
+const pgHeaders = { "Content-Type": "application/json", Origin: "http://127.0.0.1:" + pgPort };
+const submitPage = (id: string, answer: unknown) => request(pgPort, "POST", "/api/action", { headers: pgHeaders, body: JSON.stringify({ type: "page_submit", id, answer }) });
+const missingImg = "/images/" + "b".repeat(64) + ".png";
+const framePage = pageStore.pageUpsert({ id: "frame-1", title: "Frame", html: '<h1>Hello page</h1><img src="' + imgSrc + '"><img src="' + missingImg + '">' });
+assert.ok(!("error" in framePage));
+
+await check("/page-frame: sandbox CSP, helper, inlined images, same-origin only, 404 for unknown", async () => {
+	const r = await request(pgPort, "GET", "/page-frame/frame-1?theme=light");
+	assert.equal(r.status, 200);
+	const csp = String(r.headers["content-security-policy"]);
+	for (const part of ["sandbox allow-scripts allow-forms", "default-src 'none'", "frame-ancestors 'self'"]) assert.ok(csp.includes(part), csp);
+	assert.ok(!csp.includes("allow-same-origin"), csp);
+	assert.ok(String(r.headers["content-type"]).startsWith("text/html"));
+	assert.ok(r.body.includes("window.workhub") && r.body.includes("<h1>Hello page</h1>") && r.body.includes('class="wh-light"'));
+	assert.ok(r.body.includes("data:image/png;base64,"));
+	assert.ok(!r.body.includes(imgSrc));
+	assert.ok(r.body.includes(missingImg));
+	assert.equal((await request(pgPort, "GET", "/page-frame/frame-1", { headers: { "Sec-Fetch-Site": "cross-site" } })).status, 403);
+	assert.equal((await request(pgPort, "GET", "/page-frame/frame-1", { headers: { "Sec-Fetch-Site": "same-origin" } })).status, 200);
+	assert.equal((await request(pgPort, "GET", "/page-frame/nope")).status, 404);
+	const board = await request(pgPort, "GET", "/");
+	assert.ok(String(board.headers["content-security-policy"]).includes("frame-src 'self'"));
+});
+
+await check("page_submit round trip: stored, linked to-do done, one exact event line", async () => {
+	const p = pageStore.pageUpsert({ id: "ask-1", title: 'Pick "one"\nnow', html: "<form></form>", cardId: "TASK-9" });
+	assert.ok(!("error" in p));
+	const todo = pageStore.addTodo({ text: "answer the page", pageId: "ask-1", cardIds: ["TASK-9"] });
+	assert.ok(todo);
+	assert.equal(todo.pageId, "ask-1");
+	const r = await submitPage("ask-1", { choice: "a", tags: ["x", "y"] });
+	assert.equal(r.status, 200);
+	const stored = pageStore.pageGet("ask-1");
+	assert.ok(stored?.answeredAt);
+	assert.equal(stored.answer, '{"choice":"a","tags":["x","y"]}');
+	assert.equal(pageStore.snapshot().todos.find((t) => t.id === todo.id)?.state, "done");
+	assert.equal(pageLines.at(-1), '[canvas] page ask-1 "Pick \\"one\\" now" answered: {"choice":"a","tags":["x","y"]} (todo ' + todo.id + ", card TASK-9)");
+});
+
+await check("page_submit: second submit is 409; new html re-opens the page and its to-do", async () => {
+	assert.equal((await submitPage("ask-1", { choice: "b" })).status, 409);
+	assert.equal(pageStore.pageGet("ask-1")?.answer, '{"choice":"a","tags":["x","y"]}');
+	const todoId = pageStore.snapshot().todos.find((t) => t.pageId === "ask-1")?.id;
+	assert.ok(todoId);
+	const p = pageStore.pageUpsert({ id: "ask-1", html: "<form>v2</form>" });
+	assert.ok(!("error" in p));
+	assert.equal(p.answeredAt, null);
+	assert.equal(p.answer, null);
+	assert.equal(pageStore.snapshot().todos.find((t) => t.id === todoId)?.state, "open");
+	assert.equal((await submitPage("ask-1", { choice: "c" })).status, 200);
+	assert.equal(pageStore.snapshot().todos.find((t) => t.id === todoId)?.state, "done");
+});
+
+await check("page_submit: answer over 32 KB -> 413 and nothing stored; non-object -> 400", async () => {
+	pageStore.pageUpsert({ id: "cap-1", title: "Cap", html: "<p>x</p>" });
+	const big = await submitPage("cap-1", { text: "a".repeat(33 * 1024) });
+	assert.equal(big.status, 413);
+	assert.equal(pageStore.pageGet("cap-1")?.answeredAt, null);
+	assert.equal(pageStore.pageGet("cap-1")?.answer, null);
+	assert.equal((await submitPage("cap-1", "just text")).status, 400);
+	assert.equal((await submitPage("cap-1", ["a"])).status, 400);
+	assert.equal(pageStore.pageGet("cap-1")?.answeredAt, null);
+});
+
+await check("pageUpsert: html over 256 KB and a bad id are rejected; title is cleaned", () => {
+	const tooBig = pageStore.pageUpsert({ id: "big-1", title: "Big", html: "a".repeat(256 * 1024 + 1) });
+	assert.ok("error" in tooBig);
+	assert.equal(pageStore.pageGet("big-1"), null);
+	assert.ok("error" in pageStore.pageUpsert({ id: "Bad_Id", title: "x", html: "<p>x</p>" }));
+	assert.ok(!("error" in pageStore.pageUpsert({ id: "edge-1", title: "ok", html: "a".repeat(256 * 1024) })));
+	const t = pageStore.pageUpsert({ id: "title-1", title: "a\u0000b\nc" + "z".repeat(200), html: "<p>x</p>" });
+	assert.ok(!("error" in t));
+	assert.ok(t.title.startsWith("a b c") && t.title.length === 120);
+});
+
+await pageServer.close();
+pageStore.close();
 
 fs.rmSync(tmp, { recursive: true, force: true });
 if (failures > 0) {

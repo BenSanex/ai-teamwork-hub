@@ -43,6 +43,7 @@ export interface AgentViewModel {
 	finishedAt?: string;
 	parentRunId: string | null;
 	depth: number;
+	runner: "spawned" | "durable";
 	lastNote?: string;
 	lastNoteAt?: string;
 	lastActivityAt?: string;
@@ -66,6 +67,10 @@ function hostRootId(): string | undefined {
 
 function backgroundJobs(): Map<string, { controller: AbortController; run: SubagentRun }> | undefined {
 	return (globalThis as any)[Symbol.for("subagent.background-jobs")];
+}
+
+function liveDurableJobs(): Map<string, { conversation: { submit(draft: unknown, context: unknown): Promise<unknown>; abort(context: unknown): unknown }; context: unknown }> | undefined {
+	return (globalThis as any)[Symbol.for("durable-subagent.live-jobs")];
 }
 
 function loadRuns(): SubagentRun[] {
@@ -169,14 +174,16 @@ function toViewModel(run: SubagentRun): AgentViewModel {
 	const root = hostRootId();
 	let lastActivityAt: string | undefined;
 	let lastToolCall: string | undefined;
-	const file = findTranscriptFile(run.sessionDir, run.sessionId);
-	if (file) {
-		try {
-			lastActivityAt = fs.statSync(file).mtime.toISOString();
-		} catch {}
-		// A finished run's transcript never changes again, so there is no point re-scanning its
-		// last 64KB on every poll just to redisplay the same summary.
-		if (run.status === "running") lastToolCall = computeLastToolCall(file);
+	if (run.runner !== "durable") {
+		const file = findTranscriptFile(run.sessionDir, run.sessionId);
+		if (file) {
+			try {
+				lastActivityAt = fs.statSync(file).mtime.toISOString();
+			} catch {}
+			// A finished run's transcript never changes again, so there is no point re-scanning its
+			// last 64KB on every poll just to redisplay the same summary.
+			if (run.status === "running") lastToolCall = computeLastToolCall(file);
+		}
 	}
 	return {
 		id: run.sessionId,
@@ -190,6 +197,7 @@ function toViewModel(run: SubagentRun): AgentViewModel {
 		finishedAt: run.finishedAt,
 		parentRunId: run.parentRunId,
 		depth: run.depth,
+		runner: run.runner ?? "spawned",
 		lastNote: run.lastNote,
 		lastNoteAt: run.lastNoteAt,
 		lastActivityAt,
@@ -220,6 +228,7 @@ export function listAgentRuns(): AgentViewModel[] {
 	const models = limited.map(toViewModel);
 	const currentFiles = new Set<string>();
 	for (const r of limited) {
+		if (r.runner === "durable") continue;
 		const file = findTranscriptFile(r.sessionDir, r.sessionId);
 		if (file) currentFiles.add(file);
 	}
@@ -274,6 +283,16 @@ export interface ReadTranscriptResult {
 export function readTranscript(id: string, fromOffset?: number): ReadTranscriptResult {
 	const run = requireRun(id);
 	const viewModel = toViewModel(run);
+	if (run.runner === "durable") {
+		return {
+			available: false,
+			reason: "durable runs keep their transcript in the pi-durable store",
+			run: viewModel,
+			messages: [],
+			offset: 0,
+			truncated: false,
+		};
+	}
 	const file = findTranscriptFile(run.sessionDir, run.sessionId);
 	if (!file) {
 		return { available: false, reason: "transcript file not found", run: viewModel, messages: [], offset: 0, truncated: false };
@@ -357,6 +376,13 @@ export async function steerRun(id: string, message: string): Promise<{ ok: true;
 	if (run.tier !== "lead") throw new AgentsError(400, "workers are steered through their lead");
 	if (run.status !== "running") throw new AgentsError(409, "run is not running");
 
+	if (run.runner === "durable") {
+		const job = liveDurableJobs()?.get(run.sessionId);
+		if (!job) throw new AgentsError(409, "durable run is not live in this process");
+		await job.conversation.submit({ type: "input", content: text, whenBusy: "steer" }, job.context);
+		return { ok: true, detail: "steered (durable)" };
+	}
+
 	if (run.pid === undefined || !isPidAlive(run.pid)) throw new AgentsError(409, "process is not running");
 	postSteerMessage(run.sessionId, text);
 	return { ok: true, detail: "steered" };
@@ -391,6 +417,13 @@ export async function abortRun(id: string): Promise<{ ok: true; detail: string }
 	if (job) {
 		job.controller.abort();
 		return { ok: true, detail: "aborted (background job)" };
+	}
+
+	if (run.runner === "durable") {
+		const durable = liveDurableJobs()?.get(run.sessionId);
+		if (!durable) throw new AgentsError(409, "durable run is not live in this process");
+		await durable.conversation.abort(durable.context);
+		return { ok: true, detail: "aborted (durable)" };
 	}
 
 	if (!Number.isInteger(run.pid)) throw new AgentsError(409, "no process recorded for this run");

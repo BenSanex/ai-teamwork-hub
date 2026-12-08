@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-const IMAGE_ALLOWLIST = [/^extensions\/canvas\/ui\/icons\/[^/]+\.png$/];
+const IMAGE_ALLOWLIST = [/^extensions\/canvas\/ui\/icons\/[^/]+\.png$/, /^extensions\/canvas\/ui\/zen\/[^/]+\.webp$/];
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|ico|tiff?|svg|heic|avif)$/i;
 const BUILTIN = [
 	String.raw`\b10\.\d{1,3}\.\d{1,3}\.\d{1,3}\b`,

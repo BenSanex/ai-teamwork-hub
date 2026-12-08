@@ -51,6 +51,11 @@ export function formatNoteCard(cardId: string, cardTitle: string, text: string):
 	return `[canvas] note on card ${sanitizeField(cardId)} "${sanitizeField(cardTitle)}": "${sanitizeFreeText(text)}"`;
 }
 
+/** Low-key FYI for the chief of staff when a card note was delivered straight to the card's running lead instead. */
+export function formatNoteCardToLead(cardId: string, cardTitle: string, text: string, leadSessionName: string): string {
+	return `[canvas] note on card ${sanitizeField(cardId)} "${sanitizeField(cardTitle)}" delivered to lead ${sanitizeField(leadSessionName)}: "${sanitizeFreeText(text)}"`;
+}
+
 export function formatNoteTodo(todoId: string, todoText: string, text: string): string {
 	return `[canvas] note on todo ${sanitizeField(todoId)} "${sanitizeText(todoText)}": "${sanitizeFreeText(text)}"`;
 }
@@ -71,6 +76,14 @@ export function formatButton(label: string, cardId: string, cardTitle: string): 
 	return `[canvas] button "${sanitizeField(label)}" on card "${sanitizeField(cardId)}" ("${sanitizeField(cardTitle)}")`;
 }
 
+/** The answer is already one-line JSON text; only the two line-separator characters JSON leaves raw need escaping. */
+export function formatPageAnswered(pageId: string, title: string, answer: string, todoIds: string[], cardId: string | null): string {
+	const refs = [todoIds.length > 0 ? `todo ${todoIds.map(sanitizeField).join(",")}` : "", cardId ? `card ${sanitizeField(cardId)}` : ""].filter(Boolean);
+	const tail = refs.length > 0 ? ` (${refs.join(", ")})` : "";
+	const json = answer.replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+	return `[canvas] page ${sanitizeField(pageId)} "${sanitizeField(title)}" answered: ${json}${tail}`;
+}
+
 export function formatEvent(event: CanvasEvent): string {
 	switch (event.kind) {
 		case "decision":
@@ -85,10 +98,14 @@ export function formatEvent(event: CanvasEvent): string {
 			return formatButton(event.label, event.cardId, event.cardTitle);
 		case "note_card":
 			return formatNoteCard(event.cardId, event.cardTitle, event.text);
+		case "note_card_to_lead":
+			return formatNoteCardToLead(event.cardId, event.cardTitle, event.text, event.leadSessionName);
 		case "note_todo":
 			return formatNoteTodo(event.todoId, event.todoText, event.text);
 		case "edited_todo":
 			return formatEditedTodo(event.todoId, event.oldText, event.newText);
+		case "page_answered":
+			return formatPageAnswered(event.pageId, event.title, event.answer, event.todoIds, event.cardId);
 	}
 }
 

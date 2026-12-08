@@ -1,18 +1,18 @@
-// HTML and client scripts the supervisor serves: the admin status page (also reused as the
-// 503 fallback when the host is down), /__workhub/admin.js, and /__workhub/inject.js (injected
-// into the proxied Workhub canvas page).
+// HTML and client scripts the supervisor serves: the admin status page (also reused as the 503
+// fallback when the host is down), the remote sign-in page, /__workhub/admin.js, and
+// /__workhub/inject.js (injected into the proxied Workhub canvas page).
 
-function escapeHtml(value: string): string {
-	return value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+export interface PageOptions {
+	/** Remote listener only: render the Sign out control. */
+	signOut: boolean;
 }
 
-export function renderStatusPage(token: string): string {
+export function renderStatusPage(opts: PageOptions = { signOut: false }): string {
 	return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <title>Workhub supervisor</title>
-<meta name="workhub-token" content="${escapeHtml(token)}">
 <style>
 body { font-family: system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 24px; }
 h1 { font-size: 18px; margin: 0 0 16px; }
@@ -27,7 +27,10 @@ pre#logs { background: #000; color: #0f0; padding: 12px; height: 320px; overflow
 <h1>Workhub supervisor</h1>
 <dl id="fields"></dl>
 <button type="button" id="restart-btn">Restart</button>
-<button type="button" id="force-restart-btn">Force restart</button>
+<button type="button" id="force-restart-btn">Force restart</button>${
+		opts.signOut ? `
+<form method="post" action="/__workhub/logout" style="display:inline"><button type="submit">Sign out</button></form>` : ""
+	}
 <pre id="logs"></pre>
 <script src="/__workhub/admin.js" defer></script>
 </body>
@@ -37,8 +40,6 @@ pre#logs { background: #000; color: #0f0; padding: 12px; height: 320px; overflow
 
 export const ADMIN_JS = `
 (function () {
-	const token = document.querySelector('meta[name="workhub-token"]').content;
-
 	function fieldRow(label, value) {
 		const dt = document.createElement("dt");
 		dt.textContent = label;
@@ -49,7 +50,7 @@ export const ADMIN_JS = `
 
 	async function refreshStatus() {
 		try {
-			const res = await fetch("/admin/status?t=" + encodeURIComponent(token), { cache: "no-store" });
+			const res = await fetch("/admin/status", { cache: "no-store" });
 			if (!res.ok) throw new Error("status " + res.status);
 			const data = await res.json();
 			// Served at "/" in place of Workhub while the host was down: load Workhub once it is back.
@@ -82,7 +83,7 @@ export const ADMIN_JS = `
 
 	async function refreshLogs() {
 		try {
-			const res = await fetch("/admin/logs?n=200&t=" + encodeURIComponent(token), { cache: "no-store" });
+			const res = await fetch("/admin/logs?n=200", { cache: "no-store" });
 			if (!res.ok) throw new Error("logs " + res.status);
 			const text = await res.text();
 			const pre = document.getElementById("logs");
@@ -100,9 +101,9 @@ export const ADMIN_JS = `
 		const original = btn.textContent;
 		btn.textContent = "Restarting\u2026";
 		try {
-			await fetch("/admin/restart?t=" + encodeURIComponent(token), {
+			await fetch("/admin/restart", {
 				method: "POST",
-				headers: { "X-Workhub-Token": token, "Content-Type": "application/json" },
+				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ force: !!force }),
 			});
 		} finally {
@@ -123,11 +124,28 @@ export const ADMIN_JS = `
 })();
 `;
 
-export const INJECT_JS = `
-(function () {
-	const meta = document.querySelector('meta[name="workhub-token"]');
-	const token = meta ? meta.content : "";
+const SIGN_OUT_JS = `
 
+		const out = document.createElement("button");
+		out.type = "button";
+		out.className = "icon-btn";
+		out.id = "workhub-signout-btn";
+		out.title = "Sign out of this browser";
+		out.textContent = "Sign out";
+		out.style.width = "auto";
+		out.style.padding = "0 10px";
+		btn.after(out);
+		out.addEventListener("click", async () => {
+			try {
+				await fetch("/__workhub/logout", { method: "POST" });
+			} finally {
+				location.href = "/__workhub/login";
+			}
+		});`;
+
+export function renderInjectJs(opts: PageOptions = { signOut: false }): string {
+	return `
+(function () {
 	function addButton() {
 		if (document.getElementById("workhub-restart-btn")) return document.getElementById("workhub-restart-btn");
 		const tools = document.querySelector("#topbar .tools");
@@ -144,7 +162,7 @@ export const INJECT_JS = `
 		const helpBtn = document.getElementById("help-btn");
 		if (helpBtn && helpBtn.parentNode === tools) tools.insertBefore(btn, helpBtn);
 		else tools.appendChild(btn);
-		btn.addEventListener("click", onClick);
+		btn.addEventListener("click", onClick);${opts.signOut ? SIGN_OUT_JS : ""}
 		return btn;
 	}
 
@@ -156,7 +174,7 @@ export const INJECT_JS = `
 		try {
 			await fetch("/admin/restart", {
 				method: "POST",
-				headers: { "X-Workhub-Token": token, "Content-Type": "application/json" },
+				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({}),
 			});
 		} catch {
@@ -194,3 +212,41 @@ export const INJECT_JS = `
 	});
 })();
 `;
+}
+
+export const INJECT_JS = renderInjectJs();
+
+/** No scripts: a plain form, so password managers offer to save the key. */
+export const LOGIN_CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+
+function escapeHtml(text: string): string {
+	return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+export function renderLoginPage(message?: string): string {
+	return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workhub sign-in</title>
+<style>
+body { font-family: system-ui, sans-serif; background: #111; color: #eee; margin: 0; display: grid; place-items: center; min-height: 100vh; }
+form { display: grid; gap: 12px; width: 280px; }
+h1 { font-size: 18px; margin: 0; }
+input, button { font: inherit; padding: 8px 10px; }
+.msg { color: #f88; margin: 0; }
+</style>
+</head>
+<body>
+<form method="post" action="/__workhub/login">
+<h1>Workhub</h1>${message ? `
+<p class="msg">${escapeHtml(message)}</p>` : ""}
+<input type="text" name="username" autocomplete="username" value="user" readonly>
+<input type="password" name="password" autocomplete="current-password" placeholder="Access key" required autofocus>
+<button type="submit">Sign in</button>
+</form>
+</body>
+</html>
+`;
+}

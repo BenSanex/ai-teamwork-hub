@@ -32,6 +32,7 @@ import {
 	reopenRun,
 	getSubagentSessionDir,
 	isProcessAlive,
+	findSessionFile,
 	isProcessAliveBySessionId,
 	LABEL_ENV_VAR,
 	lastSessionActivity,
@@ -57,8 +58,9 @@ import { describeRun, reattachableRuns, SubagentTreeMonitor } from "./tree-widge
  * Shared by the tool, which reports activity, and the TUI, which draws it.
  *
  * Kept on globalThis under a Symbol.for key, same reason as ROOT_ID and
- * BACKGROUND_JOBS_KEY: pi re-evaluates extensions on /reload, and a fresh
- * monitor would otherwise lose track of runs dispatched before the reload.
+ * BACKGROUND_JOBS_KEY: pi re-evaluates extensions on /reload, and
+ * extensions/durable-subagent (a separate module) drives the same instance's
+ * begin()/end() around its own in-process dispatches so one tree shows both.
  */
 const TREE_MONITOR_KEY = Symbol.for("subagent.tree-monitor");
 const treeMonitor: SubagentTreeMonitor = ((globalThis as any)[TREE_MONITOR_KEY] ??= new SubagentTreeMonitor());
@@ -88,6 +90,10 @@ let extensionApi: ExtensionAPI | null = null;
  * /agent-cancel blind to work that is still running.
  */
 const BACKGROUND_JOBS_KEY = Symbol.for("subagent.background-jobs");
+/** Session ids a resume has accepted but whose child has not spawned yet: closes the window in which two
+ *  resumes arriving together would both pass the liveness check (the record's pid is only written at spawn). */
+const resumesInFlight = new Set<string>();
+
 const backgroundJobs: Map<string, { controller: AbortController; run: SubagentRun }> =
 	((globalThis as any)[BACKGROUND_JOBS_KEY] ??= new Map());
 
@@ -112,6 +118,27 @@ function getCurrentDepth(): number {
 	const parsed = Number.parseInt(process.env[DEPTH_ENV_VAR] ?? "0", 10);
 	return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
+
+// No import either way (see extensions/canvas's own USAGE_LIMITS_KEY/CANVAS_FEED_KEY for the same
+// pattern): canvas registers this key only at depth 0, where it is loaded, and reads it back to
+// log dispatch/steer/report_up/result events onto a card's timeline. Works fine without canvas.
+const CANVAS_EVENTS_KEY = Symbol.for("pi.canvas");
+interface CanvasEventsRegistry {
+	addEvent(card: string, kind: string, text: string): void;
+}
+const CANVAS_EVENT_TEXT_CAP = 2000;
+
+/** Best-effort: canvas may not be loaded, or may be mid-/reload. History is a convenience, never a reason to fail a dispatch. */
+function recordCanvasEvent(card: string | undefined, kind: string, text: string): void {
+	if (!card) return;
+	try {
+		const registry = (globalThis as any)[CANVAS_EVENTS_KEY] as CanvasEventsRegistry | undefined;
+		registry?.addEvent(card, kind, text.length > CANVAS_EVENT_TEXT_CAP ? `${text.slice(0, CANVAS_EVENT_TEXT_CAP)}\u2026` : text);
+	} catch {
+		// best-effort; a bad registry entry must not break the dispatch it is trying to log
+	}
+}
+
 const COLLAPSED_ITEM_COUNT = 10;
 const PER_TASK_OUTPUT_CAP = 50 * 1024;
 
@@ -266,9 +293,26 @@ function isFailedResult(result: SingleResult): boolean {
 	return result.exitCode !== 0 || result.stopReason === "error" || result.stopReason === "aborted";
 }
 
+/**
+ * pi prints this warning on every fresh run (--session-id with no file on disk yet), so it is in nearly every
+ * child's stderr and says nothing about why a run died. Strip it and keep the tail of what is left.
+ */
+function meaningfulStderr(stderr: string): string {
+	const lines = stderr
+		.split(/\r?\n/)
+		.map((l) => l.trim())
+		.filter((l) => l && !/^Warning: No project session found with id /.test(l));
+	return lines.slice(-10).join("\n");
+}
+
 function getResultOutput(result: SingleResult): string {
 	if (isFailedResult(result)) {
-		return result.errorMessage || result.stderr || getFinalOutput(result.messages) || "(no output)";
+		return (
+			result.errorMessage ||
+			meaningfulStderr(result.stderr) ||
+			getFinalOutput(result.messages) ||
+			(result.exitCode !== 0 ? `pi exited with code ${result.exitCode} and printed no error` : "(no output)")
+		);
 	}
 	return getFinalOutput(result.messages) || "(no output)";
 }
@@ -445,9 +489,11 @@ async function runSingleAgentInner(
 	const sessionName = resume?.sessionName ?? buildSessionName(dispatchDefaults.label, agentName, listRuns(200));
 
 	// Resuming points at an existing file, so it takes --session and must not
-	// re-name it; a fresh run mints the id itself with --session-id.
+	// re-name it; a fresh run mints the id itself with --session-id. The real
+	// file path is passed when found: a bare id is matched on header id and
+	// filtered by cwd, so a mismatch fails or starts a new session.
 	const args: string[] = resume
-		? ["--mode", "json", "-p", "--session-dir", sessionDir, "--session", sessionId]
+		? ["--mode", "json", "-p", "--session-dir", sessionDir, "--session", findSessionFile(sessionDir, sessionId) ?? sessionId]
 		: ["--mode", "json", "-p", "--session-dir", sessionDir, "--session-id", sessionId, "--name", sessionName];
 	const inheritsDispatchConfig = !agent.model;
 	const model = agent.model ?? dispatchDefaults.model;
@@ -493,7 +539,9 @@ async function runSingleAgentInner(
 		// Reuse the existing record so the tree shows one continuing agent rather
 		// than a duplicate node.
 		reopenRun(sessionId);
-		if (handle) handle.run = { ...resume, status: "running" };
+		// Drop the old pid: finalizeBackgroundJob compares it with the record's pid to spot a superseded
+		// attempt, and it is replaced by the new child's pid right after spawn.
+		if (handle) handle.run = { ...resume, status: "running", pid: undefined };
 	}
 
 	const runRecord: SubagentRun = {
@@ -520,9 +568,13 @@ async function runSingleAgentInner(
 		// the child has produced any output.
 		if (handle) handle.run = runRecord;
 	}
+	// Card history only tracks what the chief of staff itself dispatches/resumes (depth 0): a lead
+	// dispatching its own workers runs in a separate depth-1 process where canvas is never loaded.
+	if (getCurrentDepth() === 0) recordCanvasEvent(dispatchDefaults.label, resume ? "resume" : "dispatch", task);
 
 	args.push(`Task: ${task}`);
 	let wasAborted = false;
+	let spawnedPid: number | undefined;
 
 	const exitCode = await new Promise<number>((resolve) => {
 		const invocation = getPiInvocation(args);
@@ -541,6 +593,9 @@ async function runSingleAgentInner(
 			},
 		});
 		updateRunPid(sessionId, proc.pid);
+		spawnedPid = proc.pid;
+		resumesInFlight.delete(sessionId);
+		if (handle?.run) handle.run = { ...handle.run, pid: proc.pid };
 		let buffer = "";
 
 		const processLine = (line: string) => {
@@ -614,7 +669,16 @@ async function runSingleAgentInner(
 	});
 
 	currentResult.exitCode = exitCode;
-	updateRunStatus(sessionId, exitCode === 0 && !wasAborted ? "done" : "failed");
+	// A newer resume of this session rewrites the record's pid. If it has moved on, this exit is a superseded
+	// process (killed so the session could be resumed): it must not flip the live run's record to failed.
+	const recordedPid = findRun(sessionId)?.pid;
+	const superseded = recordedPid !== undefined && spawnedPid !== undefined && recordedPid !== spawnedPid;
+	if (!superseded) updateRunStatus(sessionId, exitCode === 0 && !wasAborted ? "done" : "failed");
+	// Covers both foreground and background dispatches: a backgrounded job still awaits this same
+	// function, so its process exit lands here exactly once, same as a foreground one.
+	if (getCurrentDepth() === 0 && !wasAborted && !superseded) {
+		recordCanvasEvent(dispatchDefaults.label, "result", getFinalOutput(currentResult.messages) || "(no output)");
+	}
 	if (wasAborted) throw new Error("Subagent was aborted");
 	return currentResult;
 }
@@ -649,7 +713,7 @@ const SubagentParams = Type.Object({
 	label: Type.Optional(
 		Type.String({
 			description:
-				"Workstream this dispatch belongs to, usually a ticket key such as ABC-123. " +
+				"Workstream this dispatch belongs to, usually a ticket key such as TASK-2513. " +
 				"Names the resulting sessions <label>-<agent> so a ticket's runs group together. " +
 				"Inferred from the task text when omitted, and always inherited when already inside a workstream.",
 		}),
@@ -667,7 +731,9 @@ const SubagentParams = Type.Object({
 			description:
 				"Return immediately instead of waiting for the agent to finish, so the user can keep talking. " +
 				"The result is delivered into the conversation when the agent lands. " +
-				"Defaults to true for lead agents and false for workers. Single-agent mode only.",
+				"Single and parallel modes honour it; chain mode always runs in the foreground. In parallel mode each task " +
+				"is its own background job and its result arrives separately. " +
+				"Defaults to true when any agent is a lead and false when all are workers.",
 		}),
 	),
 });
@@ -682,7 +748,7 @@ const RESTART_RECOVERY_DONE_KEY = Symbol.for("subagent.restart-recovery-done");
  * Runs once per process (guarded by a globalThis flag, same pattern as ROOT_ID), not once per /reload.
  *
  * A record with a pid is checked directly (isProcessAlive). A record with no pid (dispatched before that field
- * existed) falls back to
+ * existed - this is how TASK-2586's lead died silently: no pid, the old code just skipped it) falls back to
  * isProcessAliveBySessionId: the spawned child always carries its session id on its own command line, so a
  * process listing substring search stands in for the pid check. That check can itself fail (permissions, a
  * missing tool) - "unverified" is reported too, never silently dropped, but never marked interrupted either:
@@ -698,6 +764,7 @@ function recoverInterruptedProcessRuns(pi: ExtensionAPI): void {
 
 	for (const run of listRuns(500)) {
 		if (run.status !== "running") continue;
+		if (run.runner === "durable") continue;
 
 		let dead: boolean;
 		if (run.pid !== undefined) {
@@ -762,6 +829,90 @@ function recoverInterruptedProcessRuns(pi: ExtensionAPI): void {
 			// No session to notify yet (or it is mid-turn with no queue slot available right now); the records
 			// are still marked, so the next status check still shows it.
 		});
+}
+
+/** Outcome of a steer attempt: what both the steer_subagent tool and the workhub.subagent registry report back. */
+interface SteerOutcome {
+	ok: boolean;
+	reason?: string;
+	/** Set on success for a non-durable run whose liveness could not be confirmed (see isProcessAliveBySessionId). */
+	unverified?: boolean;
+}
+
+/**
+ * Pid of the spawned child still running this run (0 when only a command-line search found it), or null.
+ * Uses the record's pid when it has one, else a command-line search for the session id; an unverifiable check
+ * counts as not alive so a resume is never blocked on a guess.
+ */
+function liveSpawnedPid(run: SubagentRun): number | null {
+	if (run.pid !== undefined) return isProcessAlive(run.pid) ? run.pid : null;
+	return isProcessAliveBySessionId(run.sessionId) === "alive" ? 0 : null;
+}
+
+/**
+ * Shared by the steer_subagent tool and the workhub.subagent registry (see CANVAS_EVENTS_KEY-style
+ * registration below): push a message into a lead that is still running, the same way the user can
+ * queue a message to the root session mid-turn. Never throws; failures come back as { ok: false }.
+ */
+async function trySteer(run: SubagentRun, message: string): Promise<SteerOutcome> {
+	const trimmed = message.trim();
+	if (run.runner === "durable") {
+		// A durable lead runs in-process, in this same pi, rather than as a
+		// child pi process with its own down-inbox. Reach it through the
+		// live-conversation registry extensions/durable-subagent keeps on
+		// globalThis (see that file's LIVE_JOBS_KEY), not postSteerMessage.
+		const liveJobs = (globalThis as any)[Symbol.for("durable-subagent.live-jobs")] as
+			| Map<string, { conversation: { submit: (draft: unknown, context: unknown) => Promise<unknown> }; context: unknown }>
+			| undefined;
+		const job = liveJobs?.get(run.sessionId);
+		if (!job) {
+			return {
+				ok: false,
+				reason:
+					`"${run.sessionName}" is not live in this pi process (status: ${run.status}). ` +
+					"A durable run only accepts steering while its own dispatch is still in flight here; " +
+					"restart it with durable_subagent and resume instead.",
+			};
+		}
+		try {
+			// pi-durable admits this at once; the Claude Agent SDK provider behind it has no
+			// mid-stream interrupt (see pi-durable-lab/bridge/README.md "Differences from
+			// pi-claude-bridge"), so in practice it lands at the next turn boundary rather than
+			// inside whatever tool call is running right now.
+			await job.conversation.submit({ type: "input", content: trimmed, whenBusy: "steer" }, job.context);
+		} catch (err) {
+			return { ok: false, reason: `Failed to queue message for ${run.sessionName}: ${err instanceof Error ? err.message : String(err)}` };
+		}
+		return { ok: true };
+	}
+	if (run.status !== "running") {
+		return {
+			ok: false,
+			reason: `"${run.sessionName}" is not currently running (status: ${run.status}). Nobody would read this message; use subagent with resume instead.`,
+		};
+	}
+	// A record's `pid` is only known for runs dispatched after that field existed (see updateRunPid); an
+	// older record with none falls back to a session-id-in-command-line search (isProcessAliveBySessionId) -
+	// the same fallback restart recovery uses - rather than optimistically queuing into what might be nothing.
+	let deadReason: string | null = null;
+	let unverified = false;
+	if (run.pid !== undefined) {
+		if (!isProcessAlive(run.pid)) deadReason = `no live process (pid ${run.pid} is dead)`;
+	} else {
+		const verdict = isProcessAliveBySessionId(run.sessionId);
+		if (verdict === "dead") deadReason = "no live process (no pid on record, and no process command line carries its session id)";
+		else if (verdict === "unverified") unverified = true;
+	}
+	if (deadReason) {
+		return {
+			ok: false,
+			reason:
+				`"${run.sessionName}" has ${deadReason}, even though its record still says "running". ` +
+				"Nothing would read this message. Use subagent with resume instead, or wait for restart recovery to mark it interrupted.",
+		};
+	}
+	postSteerMessage(run.sessionId, trimmed);
+	return { ok: true, unverified };
 }
 
 export default function (pi: ExtensionAPI) {
@@ -844,50 +995,28 @@ export default function (pi: ExtensionAPI) {
 						isError: true,
 					};
 				}
-				if (run.status !== "running") {
+				const outcome = await trySteer(run, params.message);
+				if (!outcome.ok) {
+					return { content: [{ type: "text", text: outcome.reason! }], isError: true };
+				}
+				recordCanvasEvent(run.label, "steer", params.message);
+				if (run.runner === "durable") {
 					return {
 						content: [
 							{
 								type: "text",
 								text:
-									`"${run.sessionName}" is not currently running (status: ${run.status}). ` +
-									"Nobody would read this message; use subagent with resume instead.",
+									`Queued for ${run.sessionName}. Note: delivery waits for the current turn boundary, not a true ` +
+									"mid-stream interrupt (the durable Claude provider does not support one).",
 							},
 						],
-						isError: true,
 					};
 				}
-				// A record's `pid` is only known for runs dispatched after that field existed (see updateRunPid); an
-				// older record with none falls back to a session-id-in-command-line search (isProcessAliveBySessionId) -
-				// the same fallback restart recovery uses - rather than optimistically queuing into what might be nothing.
-				let deadReason: string | null = null;
-				let unverified = false;
-				if (run.pid !== undefined) {
-					if (!isProcessAlive(run.pid)) deadReason = `no live process (pid ${run.pid} is dead)`;
-				} else {
-					const verdict = isProcessAliveBySessionId(run.sessionId);
-					if (verdict === "dead") deadReason = "no live process (no pid on record, and no process command line carries its session id)";
-					else if (verdict === "unverified") unverified = true;
-				}
-				if (deadReason) {
-					return {
-						content: [
-							{
-								type: "text",
-								text:
-									`"${run.sessionName}" has ${deadReason}, even though its record still says "running". ` +
-									"Nothing would read this message. Use subagent with resume instead, or wait for restart recovery to mark it interrupted.",
-							},
-						],
-						isError: true,
-					};
-				}
-				postSteerMessage(run.sessionId, params.message.trim());
 				return {
 					content: [
 						{
 							type: "text",
-							text: unverified
+							text: outcome.unverified
 								? `Queued for ${run.sessionName} (unverified: could not confirm its process is still alive, so this may not be read).`
 								: `Queued for ${run.sessionName}.`,
 						},
@@ -895,6 +1024,20 @@ export default function (pi: ExtensionAPI) {
 				};
 			},
 		});
+
+		// Lets a Workhub card note reach the card's running lead through the exact mechanism this tool
+		// uses, without canvas importing subagent's process-spawning internals (see canvas/state.ts's
+		// own WORKHUB_SUBAGENT_KEY read). Deliberately does not call recordCanvasEvent for "steer": a
+		// note delivered this way is already recorded as its own "note" event with who it went to.
+		const WORKHUB_SUBAGENT_KEY = Symbol.for("workhub.subagent");
+		(globalThis as any)[WORKHUB_SUBAGENT_KEY] = {
+			async steer(sessionName: string, message: string): Promise<SteerOutcome> {
+				const run = findRun(sessionName);
+				if (!run) return { ok: false, reason: `No recorded run matches "${sessionName}".` };
+				if (run.tier !== "lead") return { ok: false, reason: `"${run.sessionName}" is a worker, not a lead.` };
+				return trySteer(run, message);
+			},
+		};
 	}
 
 	const tierGuidance =
@@ -931,6 +1074,7 @@ export default function (pi: ExtensionAPI) {
 		description: [
 			"Delegate tasks to specialized subagents with isolated context.",
 			"Modes: single (agent + task), parallel (tasks array), chain (sequential with {previous} placeholder).",
+			"Single and parallel modes can run in the background (`background`, default true when any agent is a lead); chain is always foreground.",
 			tierGuidance,
 			`Default agent scope is "user" (from ${path.join(getAgentDir(), "agents")} and ~/.claude/agents).`,
 			`To enable project-local agents in ${CONFIG_DIR_NAME}/agents or .claude/agents, set agentScope: "both" (or "project").`,
@@ -974,6 +1118,37 @@ export default function (pi: ExtensionAPI) {
 					content: [{ type: "text", text: `No recorded run matches "${params.resume}".` }],
 					isError: true,
 				};
+			}
+
+			if (resume && resume.runner !== "durable") {
+				const alivePid = liveSpawnedPid(resume);
+				if (alivePid !== null || resumesInFlight.has(resume.sessionId)) {
+					const where = alivePid ? `still running (pid ${alivePid})` : "still running or already being resumed";
+					let steered = false;
+					if (params.task?.trim()) {
+						postSteerMessage(resume.sessionId, params.task.trim());
+						steered = true;
+					}
+					// A live process under a record that says otherwise (marked failed or interrupted) is still the
+					// same run; show it as running again so the tree and the watchdog stop treating it as dead.
+					if (alivePid !== null && resume.status !== "running") reopenRun(resume.sessionId);
+					return {
+						content: [
+							{
+								type: "text",
+								text:
+									`${resume.sessionName} is ${where}; not spawning a second process on its session.` +
+									(steered
+										? " Your task was delivered to it as a steer message instead."
+										: " Use steer_subagent to send it a message."),
+							},
+						],
+						isError: !steered,
+					};
+				}
+				resumesInFlight.add(resume.sessionId);
+				// Fallback only: the spawn normally clears this at once; this covers a dispatch that fails before it.
+				setTimeout(() => resumesInFlight.delete(resume.sessionId), 30_000).unref?.();
 			}
 
 			const dispatchDefaults: DispatchDefaults = {
@@ -1108,6 +1283,37 @@ export default function (pi: ExtensionAPI) {
 						],
 						details: makeDetails("parallel")([]),
 					};
+
+				// Same default as single mode: any lead in the batch backgrounds it. Each task becomes
+				// its own job so results land in the conversation one by one.
+				const parallelBackground =
+					params.background ?? params.tasks.some((t) => agents.find((a) => a.name === t.agent)?.tier === "lead");
+				if (parallelBackground) {
+					const lines = params.tasks.map((t) => {
+						const name = startBackgroundJob(
+							ctx.cwd,
+							dispatchDefaults,
+							agents,
+							t.agent,
+							t.task,
+							t.cwd,
+							makeDetails("single"),
+						);
+						return `- ${name} (${t.agent})`;
+					});
+					return {
+						content: [
+							{
+								type: "text",
+								text:
+									`Dispatched ${lines.length} agents in the background. They are running now and each result ` +
+									`will arrive as a separate message when that agent finishes. Do not wait for them, do not ` +
+									`re-dispatch them, and stay responsive to the user in the meantime.\n${lines.join("\n")}`,
+							},
+						],
+						details: makeDetails("parallel")([]),
+					};
+				}
 
 				// Track all results for streaming updates
 				const allResults: SingleResult[] = new Array(params.tasks.length);
@@ -1607,6 +1813,7 @@ export default function (pi: ExtensionAPI) {
 								customType: note.kind === "watchdog" ? "subagent-watchdog-alert" : "subagent-background-result",
 								content: note.message,
 								display: true,
+								details: { sessionName: note.sessionName, sessionId: note.runId !== "unknown" ? note.runId : undefined, label: note.label || undefined },
 							},
 							{ deliverAs: "followUp", triggerTurn: true },
 						);
@@ -1616,6 +1823,7 @@ export default function (pi: ExtensionAPI) {
 					return;
 				}
 
+				recordCanvasEvent(note.label, "report_up", note.message);
 				const who = note.label ? `${note.label} (${note.sessionName})` : note.sessionName;
 				try {
 					pi.sendMessage(
@@ -1623,6 +1831,7 @@ export default function (pi: ExtensionAPI) {
 							customType: "subagent-report-up",
 							content: `Progress note from lead ${who}, still running:\n\n${note.message}`,
 							display: true,
+							details: { sessionName: note.sessionName, sessionId: note.runId !== "unknown" ? note.runId : undefined, label: note.label || undefined },
 						},
 						{ deliverAs: "followUp", triggerTurn: true },
 					);
@@ -1689,7 +1898,7 @@ export default function (pi: ExtensionAPI) {
  * child keeps streaming into its own session, and `finalizeBackgroundJob`
  * puts the outcome back into the conversation once it lands.
  */
-function dispatchInBackground(
+function startBackgroundJob(
 	defaultCwd: string,
 	dispatchDefaults: DispatchDefaults,
 	agents: AgentConfig[],
@@ -1697,7 +1906,7 @@ function dispatchInBackground(
 	task: string,
 	cwd: string | undefined,
 	makeDetails: (results: SingleResult[]) => SubagentDetails,
-): AgentToolResult<SubagentDetails> {
+): string {
 	const controller = new AbortController();
 	const handle: RunHandle = {};
 
@@ -1729,7 +1938,19 @@ function dispatchInBackground(
 			}
 		});
 
-	const name = handle.run?.sessionName ?? agentName;
+	return handle.run?.sessionName ?? agentName;
+}
+
+function dispatchInBackground(
+	defaultCwd: string,
+	dispatchDefaults: DispatchDefaults,
+	agents: AgentConfig[],
+	agentName: string,
+	task: string,
+	cwd: string | undefined,
+	makeDetails: (results: SingleResult[]) => SubagentDetails,
+): AgentToolResult<SubagentDetails> {
+	const name = startBackgroundJob(defaultCwd, dispatchDefaults, agents, agentName, task, cwd, makeDetails);
 	return {
 		content: [
 			{
@@ -1752,7 +1973,13 @@ function dispatchInBackground(
  * Pulled out of `finalizeBackgroundJob` so a test can check its text without
  * touching the mailbox or the module-level job registry.
  */
-function formatBackgroundResultText(name: string, result: SingleResult | null, error: unknown): string {
+function formatBackgroundResultText(
+	name: string,
+	result: SingleResult | null,
+	error: unknown,
+	stoppedReason?: string,
+): string {
+	if (stoppedReason) return `Background agent ${name} stopped: ${stoppedReason}`;
 	if (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		return `Background agent ${name} stopped: ${message}`;
@@ -1803,18 +2030,25 @@ function finalizeBackgroundJob(
 		}
 		// A resume outside this process's backgroundJobs tracking (e.g. the chief of
 		// staff resuming the session directly, not through another dispatch) rewrites
-		// the persisted record's pid before it starts. If the record has since moved on
-		// from the pid this promise belongs to, a newer attempt already settled
+		// the persisted record's identity - pid for a spawned process, hostPid for a
+		// durable conversation - before it starts. If the record has since moved on
+		// from the identity this promise belongs to, a newer attempt already settled
 		// (or is still running) and this stale result must not land on top of it.
 		const latest = findRun(run.sessionId);
 		if (latest) {
-			const identityMoved = run.pid !== undefined && latest.pid !== run.pid;
+			const identityMoved =
+				(run.pid !== undefined && latest.pid !== run.pid) ||
+				(run.hostPid !== undefined && latest.hostPid !== run.hostPid);
 			if (identityMoved) return;
 		}
 	}
 
 	const name = run?.sessionName ?? agentName;
-	const text = formatBackgroundResultText(name, result, error);
+	// A record someone marked failed with an error reason was stopped on purpose, not a crash.
+	const latestRecord = run ? findRun(run.sessionId) : null;
+	const stoppedReason =
+		!error && latestRecord?.status === "failed" && latestRecord.error?.trim() ? latestRecord.error.trim() : undefined;
+	const text = formatBackgroundResultText(name, result, error, stoppedReason);
 
 	if (getCurrentDepth() > 0) {
 		try {
@@ -1829,7 +2063,7 @@ function finalizeBackgroundJob(
 		return;
 	}
 
-	const status: "finished" | "failed" | "stopped" = error
+	const status: "finished" | "failed" | "stopped" = error || stoppedReason
 		? "stopped"
 		: result && isFailedResult(result)
 			? "failed"
@@ -1899,6 +2133,14 @@ function openRunInTerminal(run: SubagentRun, ctx: { ui: { notify: (m: string, l:
 	if (typeof openInHost === "function") {
 		openInHost(run.sessionId);
 		ctx.ui.notify(`Opened ${run.sessionName} in the agents panel.`, "info");
+		return;
+	}
+	if (run.runner === "durable") {
+		// Not a `pi` session on disk to reattach to: durable_subagent with resume is how you continue it.
+		ctx.ui.notify(
+			`"${run.sessionName}" is a durable run, not a spawned session. Continue it with durable_subagent, resume: "${run.sessionName}".`,
+			"info",
+		);
 		return;
 	}
 	const invocation = getPiInvocation(buildReattachArgs(run));

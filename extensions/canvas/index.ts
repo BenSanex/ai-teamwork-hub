@@ -4,10 +4,11 @@
  * Branded "Workhub" in the UI. Internally this stays the "canvas" extension: tool names
  * (canvas_*), the extension directory, state file paths and the canvas-host handoff with
  * the chat-host extension are unchanged, since renaming them breaks AGENTS.md, running
- * leads and the chat host's lookup of <agent dir>/canvas-host.
+ * leads and chat-host's lookup of ~/.pi/agent/canvas-host.
  *
  * Root session only (depth 0). Subagents get no tools, no server, no handlers.
- * The server binds 127.0.0.1 only and every request needs the per-run token.
+ * The server binds 127.0.0.1 only; the Host/Origin checks and the JSON content-type
+ * requirement on POST bodies are what keep a random web page from reaching it.
  * UI clicks come back to the chief of staff as batched `[canvas] ...` follow-up messages.
  */
 import { spawn } from "node:child_process";
@@ -17,10 +18,13 @@ import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { createBatcher, formatEvent } from "./events.ts";
+import { importImage } from "./images.ts";
+import { captureScreenshot } from "./screenshot.ts";
 import { startServer, type CanvasServer } from "./server.ts";
-import { CARD_STATES, SKETCH_FORMATS, createStore, normalizeCardState, normalizeOwner, defaultCanvasDir, type ActionResult } from "./state.ts";
+import { CARD_STATES, SKETCH_FORMATS, createStore, defaultCanvasDir, type ActionResult } from "./state.ts";
 
 const DEPTH_ENV_VAR = "PI_SUBAGENT_DEPTH";
+const HEADLINE_MAX = 90;
 
 function getCurrentDepth(): number {
 	const parsed = Number.parseInt(process.env[DEPTH_ENV_VAR] ?? "0", 10);
@@ -33,6 +37,20 @@ function ok(text: string) {
 
 function err(text: string) {
 	return { content: [{ type: "text" as const, text }], details: {}, isError: true };
+}
+
+/** Collapses whitespace; returns an error result when the headline is over the limit, else the cleaned text. */
+function checkHeadline(raw: string): { text: string } | { error: ReturnType<typeof err> } {
+	const text = raw.replace(/\s+/g, " ").trim();
+	const n = [...text].length;
+	if (n > HEADLINE_MAX) {
+		return {
+			error: err(
+				`text is ${n} characters; the limit is ${HEADLINE_MAX}. Keep text a short headline and put the detail in a page (canvas_page).`,
+			),
+		};
+	}
+	return { text };
 }
 
 /** "7d", "24h", "30m" (relative to now) or an ISO timestamp. Returns null when unparseable. */
@@ -58,7 +76,7 @@ async function tryAppWindow(s: CanvasServer): Promise<string | null> {
 		const origin = `http://127.0.0.1:${s.port}`;
 		const res = await fetch(`${origin}/api/popout`, {
 			method: "POST",
-			headers: { "X-Canvas-Token": s.token, "Content-Type": "application/json", Origin: origin },
+			headers: { "Content-Type": "application/json", Origin: origin },
 			body: JSON.stringify({ pane: "hub" }),
 		});
 		if (!res.ok) return null;
@@ -87,6 +105,7 @@ export default function (pi: ExtensionAPI) {
 	if (getCurrentDepth() > 0) return;
 
 	const store = createStore(defaultCanvasDir());
+	const imagesDir = path.join(store.dir, "images");
 	let server: CanvasServer | undefined;
 	let starting: Promise<CanvasServer> | undefined;
 
@@ -97,6 +116,58 @@ export default function (pi: ExtensionAPI) {
 	(globalThis as any)[CANVAS_FEED_KEY] = (text: string, ticket?: string) => {
 		store.postFeed(text, ticket);
 	};
+
+	// Same no-import pattern: extensions/subagent records dispatch/steer/report_up/result events
+	// onto a card's timeline through this registry, so card history works whether or not a board
+	// client is open. Re-registered on every /reload for the same reason as CANVAS_FEED_KEY above.
+	const CANVAS_EVENTS_KEY = Symbol.for("pi.canvas");
+	(globalThis as any)[CANVAS_EVENTS_KEY] = {
+		addEvent: (card: string, kind: string, text: string) => {
+			store.addEvent(card, kind, text);
+			// A lead's progress note or result also becomes the card's status line, so the board stays
+			// current while the chief of staff is busy. Existing cards only; the state stays the CoS's call.
+			if ((kind === "report_up" || kind === "result") && store.snapshot().workstreams.some((c) => c.id === card)) {
+				const first = text.replace(/\s+/g, " ").replace(/^\**status:?\**\s*/i, "").trim();
+				const line = first.length > 140 ? `${first.slice(0, 139)}\u2026` : first;
+				const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+				if (line) store.upsertCard({ id: card, status: `${time} ${kind === "result" ? "lead finished: " : ""}${line}` });
+			}
+		},
+		// skill-audit's approval page: the same create/update path as canvas_page, headline to-do included.
+		upsertPage: (p: { id: string; title: string; html: string; headline: string }): { ok: true; todoId?: string } | { ok: false; error: string } => {
+			const head = checkHeadline(p.headline);
+			if ("error" in head) return { ok: false, error: head.error.content[0].text };
+			const page = store.pageUpsert({ id: p.id, title: p.title, html: p.html, kind: "report" });
+			if ("error" in page) return { ok: false, error: page.error };
+			const linked = store.snapshot().todos.find((t) => t.pageId === page.id);
+			const todo = linked ? store.updateTodo(linked.id, { text: head.text, state: "open" }) : addPageTodo(page.id, null, head.text, "user");
+			return { ok: true, todoId: todo?.id };
+		},
+		// skill_audit_apply checks the ids it is given against what the user actually submitted.
+		pageAnswer: (id: string): { answeredAt: string | null; answer: string | null } | null => {
+			const page = store.pageGet(id);
+			return page ? { answeredAt: page.answeredAt, answer: page.answer } : null;
+		},
+	};
+
+	// Card closes (state done or landed, or removed while open) go out on pi.events, so other
+	// extensions (skill-audit) can react without importing the store.
+	const isClosed = (state: string | undefined) => state === "done" || state === "landed";
+	let cardStates = new Map(store.snapshot().workstreams.map((c) => [c.id, c.state as string]));
+	store.subscribe((snap) => {
+		const next = new Map(snap.workstreams.map((c) => [c.id, c.state as string]));
+		for (const [id, prev] of cardStates) {
+			const now = next.get(id);
+			if (!isClosed(prev) && (now === undefined || isClosed(now))) {
+				try {
+					pi.events.emit("workhub:card_closed", { id, state: now ?? "removed" });
+				} catch {
+					// a listener's failure must not break the store update that caused it
+				}
+			}
+		}
+		cardStates = next;
+	});
 
 	// Mirrors subagent's background-result delivery: sendUserMessage with deliverAs "followUp" queues the
 	// text so it lands after a running turn, and starts a new turn when the agent is idle.
@@ -109,10 +180,13 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	const onAction = (action: unknown): ActionResult => {
+	const onAction = (action: unknown): ActionResult | Promise<ActionResult> => {
+		const handle = (result: ActionResult): ActionResult => {
+			if (result.ok && result.event) batcher.add(formatEvent(result.event));
+			return result;
+		};
 		const result = store.applyAction(action);
-		if (result.ok && result.event) batcher.add(formatEvent(result.event));
-		return result;
+		return result instanceof Promise ? result.then(handle) : handle(result);
 	};
 
 	function ensureServer(): Promise<CanvasServer> {
@@ -121,6 +195,7 @@ export default function (pi: ExtensionAPI) {
 			starting = startServer({
 				stateStore: store,
 				onAction,
+				imagesDir,
 			})
 				.then((s) => {
 					server = s;
@@ -133,6 +208,42 @@ export default function (pi: ExtensionAPI) {
 		return starting;
 	}
 
+	// The chat message that was current when a to-do is created; "Jump to conversation" uses it.
+	let lastSource: { anchor: string; customType?: string; details?: any } | null = null;
+	pi.on("message_end", (event) => {
+		try {
+			const message = event.message as any;
+			if (message.role !== "user" && !(message.role === "custom" && message.display !== false)) return;
+			if (typeof message.timestamp !== "number" || !Number.isFinite(message.timestamp)) return;
+			if (message.role === "custom") {
+				// A queued custom message keeps its enqueue time live but reloads with the time pi appends it
+				// (right after message_end), so a report-up queued mid-turn would jump nowhere after a restart.
+				// Restamp it now; pi replaces the message in place, so live, SSE and reloaded copies agree.
+				const timestamp = Date.now();
+				lastSource = { anchor: `custom:${timestamp}`, customType: message.customType, details: message.details };
+				return { message: { ...message, timestamp } };
+			}
+			lastSource = { anchor: `user:${message.timestamp}`, customType: message.customType, details: message.details };
+		} catch {
+			// provenance is best effort
+		}
+	});
+
+	function provenance(cardIds: string[] | undefined) {
+		const src = lastSource;
+		const details = src?.details;
+		let agentSession: { name: string; id?: string } | undefined;
+		let cards = cardIds;
+		if (src && (src.customType === "subagent-report-up" || src.customType === "subagent-background-result") && details && typeof details.sessionName === "string") {
+			agentSession = { name: details.sessionName, id: details.sessionId };
+		}
+		if (!cards?.length && src && details && typeof details.label === "string") {
+			const label = details.label;
+			if (store.snapshot().workstreams.some((c) => c.id === label)) cards = [label];
+		}
+		return { sourceMessageId: src?.anchor, agentSession, cardIds: cards };
+	}
+
 	pi.registerTool({
 		name: "canvas_card_upsert",
 		label: "Workhub card",
@@ -142,9 +253,9 @@ export default function (pi: ExtensionAPI) {
 			"Use state waiting-user when the user must act. Use buttons for quick replies the user can click; each click comes back as a [canvas] message.",
 		].join(" "),
 		parameters: Type.Object({
-			id: Type.String({ description: "Ticket key, e.g. ABC-123. Identifies the card." }),
+			id: Type.String({ description: "Ticket key, e.g. TASK-2586. Identifies the card." }),
 			title: Type.Optional(Type.String({ description: "Short title. Defaults to the id for a new card." })),
-			state: Type.Optional(Type.String({ description: `Workstream state: ${CARD_STATES.join(", ")}. Any other waiting-<name> is read as waiting-user.` })),
+			state: Type.Optional(StringEnum(CARD_STATES, { description: "Workstream state." })),
 			status: Type.Optional(Type.String({ description: "One line: what is happening now." })),
 			pr: Type.Optional(
 				Type.Object({
@@ -162,7 +273,6 @@ export default function (pi: ExtensionAPI) {
 			lead: Type.Optional(Type.String({ description: "Name of the lead session working it." })),
 		}),
 		execute: async (_toolCallId, params) => {
-			if (params.state !== undefined && !normalizeCardState(params.state)) return err(`unknown state: ${params.state}`);
 			const card = store.upsertCard(params);
 			return card ? ok(`card ${card.id} updated`) : err("card id is required");
 		},
@@ -181,21 +291,27 @@ export default function (pi: ExtensionAPI) {
 		name: "canvas_todo_add",
 		label: "Workhub todo",
 		description:
-			"Add an item to the user's to-do list on Workhub. Use it for follow-ups the user must remember. Do not use it for questions; use canvas_ask for those. The user can tick it in the browser, which sends you a [canvas] message.",
+			"Add an item to the user's to-do list on Workhub. Put a short headline in text; put detail in a page (canvas_page). Use it for follow-ups the user must remember. Do not use it for questions; use canvas_ask for those. The user can tick it in the browser, which sends you a [canvas] message.",
 		parameters: Type.Object({
-			text: Type.String({ description: "What needs doing. Up to 500 characters." }),
+			text: Type.String({ description: "Short one-line headline, at most 90 characters." }),
 			kind: Type.Optional(StringEnum(["todo"] as const, { description: "Default todo." })),
 			cardIds: Type.Optional(Type.Array(Type.String(), { description: "Ticket keys this item relates to." })),
 			owner: Type.Optional(
-				Type.String({
+				StringEnum(["user", "cos"] as const, {
 					description:
-						"user or cos. Default user; a person's name is read as user. cos = something the chief of staff is watching for (e.g. waiting on someone else's merge), and NOT something the user must do.",
+						"Who acts on this. Default user. cos = something the chief of staff is watching for (e.g. waiting on someone else's merge), and NOT something the user must do.",
 				}),
 			),
 		}),
 		execute: async (_toolCallId, params) => {
-			if (params.owner !== undefined && !normalizeOwner(params.owner)) return err(`unknown owner: ${params.owner}`);
-			const todo = store.addTodo({ text: params.text, kind: "todo", cardIds: params.cardIds, owner: params.owner });
+			const head = checkHeadline(params.text);
+			if ("error" in head) return head.error;
+			const todo = store.addTodo({
+				text: head.text,
+				kind: "todo",
+				owner: params.owner,
+				...provenance(params.cardIds),
+			});
 			return todo ? ok(`todo ${todo.id} added`) : err("text is required");
 		},
 	});
@@ -203,21 +319,31 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "canvas_todo_update",
 		label: "Workhub todo update",
-		description: "Change the text, state (open or done) or linked cards of a Workhub to-do. Use it to close an item you finished or to reopen one.",
+		description: "Change the text (short headline), state (open or done) or linked cards of a Workhub to-do. Use it to close an item you finished or to reopen one.",
 		parameters: Type.Object({
 			id: Type.String({ description: "Todo id, e.g. t12." }),
-			text: Type.Optional(Type.String()),
+			text: Type.Optional(Type.String({ description: "Short one-line headline, at most 90 characters." })),
 			state: Type.Optional(StringEnum(["open", "done"] as const)),
 			cardIds: Type.Optional(Type.Array(Type.String())),
 			owner: Type.Optional(
-				Type.String({
-					description: "user or cos; a person's name is read as user. cos = the chief of staff is watching it, not something the user must do. Ignored for decisions, which are always user.",
+				StringEnum(["user", "cos"] as const, {
+					description: "Who acts on this. cos = the chief of staff is watching it, not something the user must do. Ignored for decisions, which are always user.",
 				}),
 			),
 		}),
 		execute: async (_toolCallId, params) => {
-			if (params.owner !== undefined && !normalizeOwner(params.owner)) return err(`unknown owner: ${params.owner}`);
-			const todo = store.updateTodo(params.id, { text: params.text, state: params.state, cardIds: params.cardIds, owner: params.owner });
+			let text = params.text;
+			if (text !== undefined) {
+				const head = checkHeadline(text);
+				if ("error" in head) return head.error;
+				text = head.text;
+			}
+			const todo = store.updateTodo(params.id, {
+				text,
+				state: params.state,
+				cardIds: params.cardIds,
+				owner: params.owner,
+			});
 			return todo ? ok(`todo ${todo.id} updated`) : err(`no todo ${params.id}`);
 		},
 	});
@@ -226,17 +352,88 @@ export default function (pi: ExtensionAPI) {
 		name: "canvas_ask",
 		label: "Workhub ask",
 		description:
-			"Put a decision on Workhub with 2 to 6 answer buttons. Use it when you need the user to pick between options and they may not be at the terminal. The click arrives later as a [canvas] decision message; do not wait for it.",
+			"Put a decision on Workhub with 2 to 6 answer buttons. Put a short headline in text; put detail in a page (canvas_page). Use it when you need the user to pick between options and he may not be at the terminal. The click arrives later as a [canvas] decision message; do not wait for it.",
 		parameters: Type.Object({
-			text: Type.String({ description: "The question. Up to 500 characters." }),
+			text: Type.String({ description: "Short one-line headline, at most 90 characters." }),
 			options: Type.Array(Type.String(), { minItems: 2, maxItems: 6, description: "Answer labels, up to 60 characters each." }),
 			cardIds: Type.Optional(Type.Array(Type.String(), { description: "Ticket keys this decision relates to." })),
 		}),
 		execute: async (_toolCallId, params) => {
-			const todo = store.addTodo({ text: params.text, kind: "decision", options: params.options, cardIds: params.cardIds });
+			const head = checkHeadline(params.text);
+			if ("error" in head) return head.error;
+			const todo = store.addTodo({
+				text: head.text,
+				kind: "decision",
+				options: params.options,
+				...provenance(params.cardIds),
+			});
 			return todo ? ok(`decision ${todo.id} posted`) : err("need text and 2 to 6 distinct options");
 		},
 	});
+
+	pi.registerTool({
+		name: "canvas_page",
+		label: "Workhub page",
+		description: [
+			"Create, update, delete or open a Workhub page: agent-written HTML (CSS and JS allowed) shown in a sandboxed frame on the board.",
+			"Pages are for the user-facing reports and questions written by the chief of staff from the leads' reports: vet them, cut the noise, ask only what the user must decide. Leads never create pages.",
+			"kind report is a read-only write-up shown on its card; kind sheet shows as a tab in the sketch drawer. Forms in a page may use window.workhub.submit(obj) or a plain <form>; the user gets one submit per page.",
+			"Images: use the /images/... src from canvas_image. Pass headline to link a to-do to the page.",
+			"The answer comes back later as a [canvas] page <id> \"<title>\" answered: {json} message; do not wait for it. Updating html re-opens an answered page.",
+		].join(" "),
+		parameters: Type.Object({
+			action: StringEnum(["create", "update", "delete", "open"] as const),
+			id: Type.Optional(Type.String({ description: "Page id (lowercase letters, digits, dashes). Required except for create, which picks p<N> when omitted." })),
+			title: Type.Optional(Type.String({ description: "Page title, up to 120 characters." })),
+			html: Type.Optional(Type.String({ description: "The page body HTML, up to 256 KB." })),
+			kind: Type.Optional(StringEnum(["sheet", "report"] as const, { description: "Default report." })),
+			cardId: Type.Optional(Type.String({ description: "Ticket key of the card this page belongs to." })),
+			headline: Type.Optional(Type.String({ description: "Short one-line to-do headline, at most 90 characters. Creates or updates the to-do linked to this page." })),
+			owner: Type.Optional(StringEnum(["user", "cos"] as const, { description: "Who acts on the linked to-do. Default user." })),
+		}),
+		execute: async (_toolCallId, params) => {
+			if (params.action === "open") {
+				if (!params.id) return err("id is required");
+				if (!store.pageGet(params.id)) return err(`no page ${params.id}`);
+				if (!server || server.sendUi("open_page", { id: params.id }) === 0) {
+					return err("no Workhub window is open; call canvas_open first");
+				}
+				return ok(`page ${params.id} opened`);
+			}
+			if (params.action === "delete") {
+				if (!params.id) return err("id is required");
+				return store.pageDelete(params.id) ? ok(`page ${params.id} deleted`) : err(`no page ${params.id}`);
+			}
+			let headline: string | undefined;
+			if (params.headline !== undefined) {
+				const head = checkHeadline(params.headline);
+				if ("error" in head) return head.error;
+				headline = head.text || undefined;
+			}
+			if (params.action === "create") {
+				if (!params.title || !params.html) return err("title and html are required");
+				const page = store.pageUpsert({ id: params.id, title: params.title, html: params.html, kind: params.kind ?? "report", cardId: params.cardId });
+				if ("error" in page) return err(page.error);
+				const todo = headline ? addPageTodo(page.id, page.cardId, headline, params.owner) : null;
+				return ok(`page ${page.id} created${todo ? ` with todo ${todo.id}` : ""}`);
+			}
+			if (!params.id) return err("id is required");
+			if (!store.pageGet(params.id)) return err(`no page ${params.id}`);
+			const page = store.pageUpsert({ id: params.id, title: params.title, html: params.html, kind: params.kind, cardId: params.cardId });
+			if ("error" in page) return err(page.error);
+			let todoNote = "";
+			if (headline) {
+				const linked = store.snapshot().todos.find((t) => t.pageId === page.id);
+				const todo = linked ? store.updateTodo(linked.id, { text: headline, owner: params.owner }) : addPageTodo(page.id, page.cardId, headline, params.owner);
+				if (todo) todoNote = ` (todo ${todo.id})`;
+			}
+			return ok(`page ${page.id} updated${todoNote}`);
+		},
+	});
+
+	function addPageTodo(pageId: string, cardId: string | null, headline: string, owner: "user" | "cos" | undefined) {
+		return store.addTodo({ text: headline, kind: "todo", owner, pageId, ...provenance(cardId ? [cardId] : undefined) });
+	}
 
 	pi.registerTool({
 		name: "canvas_feed_post",
@@ -284,13 +481,13 @@ export default function (pi: ExtensionAPI) {
 		name: "canvas_sketch",
 		label: "Workhub sketch",
 		description: [
-			"Draw on a freeform sketch sheet on the Workhub dashboard. set replaces the whole sheet, append adds a block to the end, clear empties it.",
+			"Draw on a freeform sketch sheet on the Workhub dashboard. set replaces the whole sheet, append adds a block to the end, clear empties it, delete removes the sheet and its tab.",
 			'Sheets are named (default "main") and remembered; multiple sheets show as tabs in the Sketch panel.',
-			"format is markdown, html, or svg. html and svg are sanitized before display: script tags, event handler attributes, javascript: URLs, foreign objects and external resources (style attributes, img/src, non http(s)/mailto links) are stripped; only a small allowlist of tags and attributes survives, so keep diagrams to inline SVG shapes and simple HTML.",
+			"format is markdown, html, or svg. html and svg are sanitized before display: script tags, event handler attributes, javascript: URLs, foreign objects and external resources (style attributes, non http(s)/mailto links) are stripped; only a small allowlist of tags and attributes survives, so keep diagrams to inline SVG shapes and simple HTML. The only image allowed is one of the hub's own /images/ files, added with canvas_image (any other img is dropped).",
 			"Content is capped at 200 KB per sheet; anything past the cap is silently dropped, so keep sheets to notes and small diagrams, not large documents.",
 		].join(" "),
 		parameters: Type.Object({
-			action: StringEnum(["set", "append", "clear"] as const, { description: "set replaces, append adds a block, clear empties the sheet." }),
+			action: StringEnum(["set", "append", "clear", "delete"] as const, { description: "set replaces, append adds a block, clear empties the sheet, delete removes it entirely." }),
 			sheet: Type.Optional(Type.String({ description: 'Sheet name. Defaults to "main".' })),
 			content: Type.Optional(Type.String({ description: "Required for set and append. Up to 200 KB." })),
 			format: Type.Optional(
@@ -302,12 +499,117 @@ export default function (pi: ExtensionAPI) {
 			if (params.action === "clear") {
 				return store.sketchClear(sheet) ? ok(`sheet "${sheet}" cleared`) : err(`no sheet "${sheet}"`);
 			}
+			if (params.action === "delete") {
+				return store.sketchDelete(sheet) ? ok(`sheet "${sheet}" deleted`) : err(`no sheet "${sheet}"`);
+			}
 			if (!params.content) return err("content is required for set and append");
 			const result =
 				params.action === "set"
 					? store.sketchSet(sheet, params.content, params.format)
 					: store.sketchAppend(sheet, params.content, params.format);
 			return result ? ok(`sheet "${result.name}" updated (${result.format}, ${result.content.length} chars)`) : err("sketch update failed");
+		},
+	});
+
+	type ImageTarget = "card" | "sketch" | "chat";
+	const imageTargetParams = {
+		caption: Type.Optional(Type.String({ description: "Short caption shown with the image. Up to 200 characters." })),
+		target: StringEnum(["card", "sketch", "chat"] as const, { description: "card adds it to a card, sketch appends it to a sketch sheet, chat only shows it in the chat." }),
+		card: Type.Optional(Type.String({ description: "Ticket key of the card. Required when target is card." })),
+		sheet: Type.Optional(Type.String({ description: 'Sketch sheet name when target is sketch. Defaults to "main".' })),
+	};
+
+	function placeImage(
+		input: { path: string } | { buffer: Buffer },
+		p: { caption?: string; target: ImageTarget; card?: string; sheet?: string },
+	) {
+		const imported = importImage(imagesDir, input);
+		if (!imported.ok) return err(imported.error);
+		const caption = (p.caption ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
+		const { src } = imported;
+		let where: string;
+		if (p.target === "card") {
+			if (!p.card) return err("card is required when target is card");
+			if (!store.addCardImage(p.card, src, caption)) return err(`no card ${p.card}; create it with canvas_card_upsert first`);
+			where = `card ${p.card}`;
+		} else if (p.target === "sketch") {
+			const sheet = p.sheet ?? "main";
+			const res = store.sketchAddImage(sheet, src, caption);
+			if (!res.ok) return err(res.error);
+			where = `sketch sheet "${res.sheet.name}"`;
+		} else {
+			where = "chat";
+		}
+		const md = `![${caption.replace(/[\[\]()]/g, "")}](${src})`;
+		return {
+			content: [{ type: "text" as const, text: `image added to ${where}: ${md}
+To show it in your reply, include the markdown ${md}.` }],
+			details: { images: [{ src, caption }] },
+		};
+	}
+
+	pi.registerTool({
+		name: "canvas_image",
+		label: "Workhub image",
+		description:
+			"Show a local image (png, jpg, gif or webp, up to 10 MB) in Workhub. target card adds it to a card, sketch adds it to a sketch sheet, chat shows it only in the chat. " +
+			"The image is copied into Workhub, so the original file can be deleted. The chat shows it under the tool call and wherever your reply includes the returned markdown.",
+		parameters: Type.Object({
+			path: Type.String({ description: "Path of the local image file." }),
+			...imageTargetParams,
+		}),
+		execute: async (_toolCallId, params) => {
+			try {
+				return placeImage({ path: params.path }, params);
+			} catch (e) {
+				return err(`image failed: ${(e as Error).message}`);
+			}
+		},
+	});
+
+	pi.registerTool({
+		name: "canvas_screenshot",
+		label: "Workhub screenshot",
+		description:
+			"Take a screenshot of a web page and show it in Workhub. With no url it captures the Workhub page itself (pane picks a pane such as sketch or workstreams). " +
+			"target card adds it to a card, sketch adds it to a sketch sheet, chat shows it only in the chat. " +
+			"The image is copied into Workhub. The chat shows it under the tool call and wherever your reply includes the returned markdown.",
+		parameters: Type.Object({
+			url: Type.Optional(Type.String({ description: "http or https page to capture. Defaults to the Workhub page." })),
+			pane: Type.Optional(Type.String({ description: "Workhub pane, such as sketch or workstreams. Only used when url is omitted." })),
+			width: Type.Optional(Type.Integer({ minimum: 320, maximum: 3840, description: "Viewport width in pixels. Default 1400." })),
+			height: Type.Optional(Type.Integer({ minimum: 240, maximum: 2160, description: "Viewport height in pixels. Default 900." })),
+			waitMs: Type.Optional(Type.Integer({ minimum: 0, maximum: 15000, description: "Wait after load before capturing, in milliseconds. Default 2500." })),
+			...imageTargetParams,
+		}),
+		execute: async (_toolCallId, params) => {
+			try {
+				let url: string;
+				if (params.url) {
+					let parsed: URL;
+					try {
+						parsed = new URL(params.url);
+					} catch {
+						return err("url is not a valid URL");
+					}
+					if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return err("url must be http or https");
+					url = parsed.href;
+				} else {
+					const s = await ensureServer();
+					url = `http://127.0.0.1:${process.env.WORKHUB_PUBLIC_PORT || s.port}/`;
+					if (params.pane) url += `?pane=${encodeURIComponent(params.pane)}`;
+				}
+				const buffer = await captureScreenshot({
+					url,
+					width: params.width ?? 1400,
+					height: params.height ?? 900,
+					waitMs: params.waitMs ?? 2500,
+					timeoutMs: 45000,
+				});
+				return placeImage({ buffer }, params);
+			} catch (e) {
+				return err(`screenshot failed: ${(e as Error).message}`);
+			}
 		},
 	});
 
@@ -324,13 +626,14 @@ export default function (pi: ExtensionAPI) {
 		execute: async (_toolCallId, params) => {
 			try {
 				const s = await ensureServer();
+				// The supervisor's public port when one runs: the chat drawer is only reachable through it.
+				const url = `http://127.0.0.1:${process.env.WORKHUB_PUBLIC_PORT || s.port}/`;
 				if (params.app) {
 					const launcher = await tryAppWindow(s);
-					if (launcher) return ok(`Workhub open as an app window (${launcher}) at http://127.0.0.1:${s.port}/`);
+					if (launcher) return ok(`Workhub open as an app window (${launcher}) at ${url}`);
 				}
-				openBrowser(s.url);
-				// Report the URL without the token: this text lands in the session log/transcript.
-				return ok(`Workhub open at http://127.0.0.1:${s.port}/`);
+				openBrowser(url);
+				return ok(`Workhub open at ${url}`);
 			} catch {
 				return err("Workhub server could not start");
 			}
@@ -344,7 +647,7 @@ export default function (pi: ExtensionAPI) {
 			"Read-only search of the Workhub event log. Use it to answer 'what happened on X' or 'what changed since Y'. " +
 			"Returns matching events newest first as compact lines plus a total count.",
 		parameters: Type.Object({
-			card: Type.Optional(Type.String({ description: "Ticket key to filter to, e.g. ABC-123." })),
+			card: Type.Optional(Type.String({ description: "Ticket key to filter to, e.g. TASK-2586." })),
 			since: Type.Optional(Type.String({ description: "ISO date, or relative like '7d', '24h', '30m'. Only events at or after this time." })),
 			kind: Type.Optional(Type.String({ description: "Event kind to filter to, e.g. feed, note, reply, history, decision." })),
 			text: Type.Optional(Type.String({ description: "Substring to match against the event text." })),
@@ -362,6 +665,7 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
+	// Done cards leave the board on their own a day after their last update.
 	// Checked at start and every 10 minutes; the timer is unref'd so it never keeps pi alive.
 	const DONE_CARD_TTL_MS = 24 * 60 * 60 * 1000;
 	let pruneTimer: ReturnType<typeof setInterval> | undefined;
@@ -430,6 +734,7 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	pi.on("session_start", async (_event, ctx) => {
+		lastSource = null;
 		// Headless root runs (pi -p) must not bind a port.
 		if (!ctx.hasUI) return;
 		try {

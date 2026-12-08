@@ -1,5 +1,7 @@
 # pi-telegram
 
+![pi-telegram screenshot](screenshot.png)
+
 > Full pi build session: [View the session transcript](https://pi.dev/session/#14acfe07b7844c8abec55ed9fbddc17f), which captures the full pi session in which `pi-telegram` was built.
 
 Telegram DM bridge for pi.

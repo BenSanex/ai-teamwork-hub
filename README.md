@@ -6,13 +6,17 @@ it tracks the work in flight and dispatches leads and workers as subagents. Work
 browser UI:
 
 - **Board**: one card per ticket or workstream, to-dos, decisions with answer buttons, a feed,
-  a lab panel and scratch sketches. The agent drives it through `canvas_*` tools; your clicks
-  and notes come back to it as `[canvas]` messages.
+  a lab panel, scratch sketches, images, and pages (agent-written HTML reports and forms). The
+  agent drives it through `canvas_*` tools; your clicks, notes and page answers come back to it
+  as `[canvas]` messages.
 - **Chat**: a web chat with the chief-of-staff session (model and thinking pickers, `/new`,
   `/resume`, steer, follow-up, stop).
 - **Agents panel**: the live tree of leads and workers, with status and stall detection.
 - **Supervisor**: keeps the host running (single instance, crash backoff, idle-gated
-  restarts), serves an admin page and fronts everything on one port.
+  restarts), serves an admin page and fronts everything on one port. Optional HTTPS listener
+  with sign-in for use from another machine.
+- **Skill audit**: after work lands, a background review proposes edits to AGENTS.md, skills
+  and agent definitions on an approval page; nothing is written until you tick it.
 
 This is a personal project, shared as is. It is developed on Windows; the core runs on any
 platform Node supports, but the logon-task scripts, the app-window launcher and opening local
@@ -78,6 +82,8 @@ Scheduled Task that starts the supervisor at logon; `scripts/uninstall-logon-tas
 | `btw` | `/btw <question>`: a side question answered from the conversation without entering it. |
 | `exit-command` | `/exit` and `/q` as aliases for `/quit`. |
 | `telegram` | Mirrors replies to a Telegram bot; loads only with `WORKHUB_TELEGRAM=1`. |
+| `skill-audit` | Background review that proposes rule and skill edits on an approval page (below). |
+| `octopus` | Node hosts: `octopus-node` (Go, `node/`) runs on another machine and runs the commands `node_exec` sends it, under its own local policy. See `extensions/octopus/README.md`. |
 
 Any of them can be left out with `WORKHUB_EXCLUDE_EXTENSIONS` or `excluded-extensions.txt`.
 
@@ -111,6 +117,9 @@ conventions and credentials.
 | `WORKHUB_TELEGRAM` | unset | `1` loads the bundled Telegram extension. |
 | `PI_BUDGET_WARN` / `PI_BUDGET_BLOCK` | `80` / `92` | 5-hour usage percentages at which `budget-guard` warns and stops new dispatches. `PI_BUDGET_BLOCK=0` pauses all dispatches. |
 | `WORKHUB_DENYLIST_FILE` | unset | Extra denylist file for the pre-commit hook. |
+| `WORKHUB_BIND` | unset | This machine's IP: also serve HTTPS with sign-in on `<ip>:<port>` (remote access, below). Needs `WORKHUB_TLS_CERT` and `WORKHUB_TLS_KEY`. |
+| `WORKHUB_TLS_CERT` / `WORKHUB_TLS_KEY` | unset | PEM file paths for the remote listener. |
+| `WORKHUB_PUBLIC_HOSTNAMES` | unset | Comma-separated host names accepted in Host/Origin on the remote listener. |
 
 The host and supervisor set the internal variables themselves (`PI_CANVAS_DIR`, `PI_CANVAS_SEED`,
 `PI_CANVAS_WORKSTREAMS`, `PI_CANVAS_IMPORT_STATE`, `CANVAS_HOST_PORT_HINT`, `CANVAS_ORIGIN_PORT`,
@@ -120,9 +129,50 @@ The host and supervisor set the internal variables themselves (`PI_CANVAS_DIR`, 
 Ports 7788 and 7790 are refused for the board and chat, so a terminal pi with its own canvas
 can run next to Workhub.
 
+## Remote access (opt-in)
+
+Set `WORKHUB_BIND=<this machine's IP>` plus `WORKHUB_TLS_CERT` and `WORKHUB_TLS_KEY` (PEM file
+paths) and the supervisor also serves HTTPS on `<ip>:<port>` with sign-in. The access key is
+generated into `<agent dir>/workhub/access-secret` on first start (never logged); sessions last
+30 days and survive restarts. Deleting or replacing `access-secret` signs every session out; to
+sign everything out without rotating, delete `<agent dir>/workhub/sessions.json` and restart. A
+wildcard or non-IP bind, or a missing or unreadable cert or key, makes it refuse to start. The
+loopback HTTP listener on `127.0.0.1:<port>` always stays, with no sign-in, for the CLI and the
+local window. Admin POSTs (restart, stop, upgrade) need the page's own Origin, or on loopback the
+per-start token the CLI reads from `<agent dir>/workhub/admin-token`.
+
+## Skill audit
+
+`extensions/skill-audit` keeps AGENTS.md, skills and agent definitions up to date from the
+conversation, after Hermes Agent's background review, with you approving every change. Root
+session only.
+
+- **Trigger.** After the turn in which a Workhub card closes (done, landed or removed), at most
+  once a day; on demand with the `skill_audit` tool, `/audit`, or a chat message that is just
+  `audit`; and, if `skillAudit.nudgeInterval` is set in `<agent dir>/settings.json` (off by
+  default), every that many tool-calling turns.
+- **Fork.** The review replays the chief of staff's conversation to the same model with one more
+  user message holding the review prompt. It uses its own session id, so the session file and
+  transcript are untouched. It may call `read`, `grep`, `find`, `ls` and `skill_propose` only.
+  Caps: 16 requests and an input budget of 75% of the context window (at most 600k,
+  `skillAudit.maxInputTokens` overrides). A new live turn cancels it.
+- **Proposals.** `skill_propose` targets only `<agent dir>/AGENTS.md`, `~/.claude/skills/<name>/...`
+  and agent definitions; the file must have been read in this review; a replace must match
+  exactly once; locked targets are refused. Edits that add network calls, credential handling,
+  merge, approve or push steps, or remove approval-gate wording are flagged sensitive. At most 12.
+- **Curator.** Skills and agent definitions unused for 30 days are listed as stale; after 90
+  days they are offered for archive. `skill_audit_lock` protects a target from both.
+- **Approval.** The result is a Workhub report page with a checkbox per item (none pre-ticked),
+  before/after blocks, the reason and evidence quotes. After you submit, the chief of staff calls
+  `skill_audit_apply(auditId, ids)`; only ids in your submitted answer are applied. Every write
+  is journaled in `<agent dir>/skill-audit/journal/`; `skill_audit_undo` restores.
+- **Limit.** The page answer is a local POST guarded only by the board's Host/Origin checks, so
+  a local process that can forge it could stand in for your tick.
+
 ## Security notes
 
-- Every server binds to `127.0.0.1` only. Nothing listens on other interfaces.
+- By default every server binds to `127.0.0.1` only. The remote listener (`WORKHUB_BIND`) is
+  opt-in, HTTPS only, and needs sign-in.
 - Every page and API call except the supervisor's `/health` and the app icons needs a token: pages and the event stream take `?t=<token>`, API
   calls must send it in a header. The board token lives in `<agent dir>/canvas/token` and persists across restarts so an installed
   PWA keeps working; delete the file to rotate it.
@@ -137,10 +187,24 @@ can run next to Workhub.
 ```
 cd extensions/canvas && node test/harness.ts     # canvas store, server and agents tests
 node extensions/watchdog/test/unit.ts            # watchdog stall and death rules
+cd extensions/skill-audit && node test/harness.ts
+cd extensions/octopus && node test/harness.ts
+node --test src/supervisor/test/proxy.test.ts
+```
+
+`src/supervisor/test/remote.test.ts` needs a throwaway self-signed cert and key for
+`127.0.0.2` in `src/supervisor/test/fixtures/` (`test-cert.pem`, `test-key.pem`); they are not
+committed. For example:
+
+```
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 -subj /CN=127.0.0.2 \
+  -addext subjectAltName=IP:127.0.0.2 -keyout src/supervisor/test/fixtures/test-key.pem \
+  -out src/supervisor/test/fixtures/test-cert.pem
 ```
 
 `verify/*.py` and `extensions/canvas/test/browser/*.py` are headless-Chrome probes against a
 running instance (Python with `websocket-client`). Their screenshots are gitignored.
+
 
 ### Pre-commit hook
 
@@ -149,7 +213,7 @@ npm run hooks     # git config core.hooksPath scripts/hooks
 npm run check     # run the same check over every tracked file
 ```
 
-The hook blocks staged images outside `extensions/canvas/ui/icons/` and any staged line or
+The hook blocks staged images outside `extensions/canvas/ui/icons/` and `extensions/canvas/ui/zen/` and any staged line or
 file name that matches the denylist: built-in patterns (private IPv4 ranges, absolute paths
 under a user's home folder, private keys, bot tokens) plus one regex per line from
 `$WORKHUB_DENYLIST_FILE`, `.denylist` (gitignored) and `.git/info/denylist`. Put names, hosts

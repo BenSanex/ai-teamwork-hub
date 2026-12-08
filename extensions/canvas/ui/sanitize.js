@@ -8,7 +8,8 @@
 // unrecognized). Every "on*" attribute and every "style" attribute is stripped regardless
 // of tag. href/src-like attributes are scheme-checked; javascript: and data: never survive.
 // No external resources: there is no allowed way to reference an http(s) image, script,
-// iframe, or similar, since those tags/attributes are not in the allowlist at all.
+// iframe, or similar. The one exception is <img> pointing at the hub's own /images/ route:
+// src must match IMAGE_SRC_RE exactly or the whole tag is dropped.
 
 const DROP_SUBTREE = new Set([
 	"script", "style", "iframe", "object", "embed", "link", "meta", "base",
@@ -27,7 +28,11 @@ const ALLOWED_TAGS = new Set([
 	"animate", "animatetransform", "animatemotion", "set",
 ]);
 
-const VOID_TAGS = new Set(["br", "hr"]);
+const VOID_TAGS = new Set(["br", "hr", "img"]);
+
+// Same literal as IMAGE_SRC_RE in images.ts.
+const IMAGE_SRC_RE = /^\/images\/[0-9a-f]{64}\.(png|jpg|gif|webp)$/;
+const IMG_ATTRS = new Set(["src", "alt", "title"]);
 
 const PRESENTATION_ATTRS = [
 	"x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "width", "height",
@@ -94,6 +99,25 @@ function filterAttrs(tag, raw) {
 	return out;
 }
 
+/** Sanitized <img>, or "" when src is missing or not the hub's own image route. */
+function filterImg(raw) {
+	let out = "";
+	let hasSrc = false;
+	ATTR_RE.lastIndex = 0;
+	let m;
+	while ((m = ATTR_RE.exec(raw)) !== null) {
+		const name = m[1].toLowerCase();
+		if (!IMG_ATTRS.has(name)) continue;
+		const value = m[3] !== undefined ? m[3] : m[4] !== undefined ? m[4] : m[2] !== undefined ? m[2] : "";
+		if (name === "src") {
+			if (!IMAGE_SRC_RE.test(value)) return "";
+			hasSrc = true;
+		}
+		out += ` ${name}="${escapeHtml(value)}"`;
+	}
+	return hasSrc ? `<img class="hub-img" loading="lazy"${out}>` : "";
+}
+
 // Comment, or a tag (open/close/self-closing), or a run of non-"<" text, or a lone "<".
 const TOKEN_RE = /<!--[\s\S]*?-->|<\/?[a-zA-Z][a-zA-Z0-9:-]*(?:\s[^<>]*)?\/?>|[^<]+|</g;
 const TAG_RE = /^<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)([^<>]*?)(\/?)>$/;
@@ -150,6 +174,12 @@ export function sanitizeFragment(input) {
 				stack.push({ name, drop: true, emit: false });
 				dropDepth++;
 			}
+			continue;
+		}
+
+		if (name === "img") {
+			const img = filterImg(m[3] || "");
+			if (img) out += img;
 			continue;
 		}
 

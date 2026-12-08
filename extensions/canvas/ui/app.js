@@ -1,17 +1,25 @@
 'use strict';
 /* Canvas UI. Plain JS, no framework. All state text goes through createElement/textContent. */
 (() => {
-  const TOKEN = new URLSearchParams(location.search).get('t') || '';
+  // Theme must land on <html> before the stylesheet paints anything: this is the first thing
+  // the script does, ahead of every other lookup below, so there is no flash of the other theme.
+  try {
+    { const t = localStorage.getItem('workhub.theme'); if (t === 'zen' || t === 'washi') document.documentElement.setAttribute('data-theme', 'zen'); if (t === 'washi') document.documentElement.classList.add('washi'); if (t === 'frost') document.documentElement.setAttribute('data-theme', 'frost'); if (t === 'autumn') document.documentElement.setAttribute('data-theme', 'autumn'); if (t === 'rain') document.documentElement.setAttribute('data-theme', 'rain'); }
+  } catch (e) { /* storage may be blocked */ }
   const PANE = new URLSearchParams(location.search).get('pane') || '';
   const HOST_TOKEN = (document.querySelector('meta[name="pi-canvas-host-token"]') || {}).content || '';
-  const HOST_PORT = (document.querySelector('meta[name="pi-canvas-host-port"]') || {}).content || '';
-  const HOST_BASE = HOST_PORT ? ('http://127.0.0.1:' + HOST_PORT) : '';
+  // "/chat" through the supervisor's public port, the chat host's own origin when run standalone, '' when it is down.
+  const HOST_BASE = (document.querySelector('meta[name="pi-canvas-host-base"]') || {}).content || '';
   const STATES = ['running', 'waiting-review', 'waiting-user', 'blocked', 'landed', 'done'];
   const STATE_LABEL = {
     'running': 'running', 'waiting-review': 'waiting review', 'waiting-user': 'waiting on you',
     'blocked': 'blocked', 'landed': 'landed', 'done': 'done',
   };
   const reducedMq = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+  function currentTheme() {
+    const t = document.documentElement.getAttribute('data-theme');
+    return t === 'zen' ? 'zen' : t === 'frost' ? 'frost' : t === 'autumn' ? 'autumn' : t === 'rain' ? 'rain' : 'neon';
+  }
 
   // ---------- tiny DOM helpers ----------
   const $ = (id) => document.getElementById(id);
@@ -26,7 +34,7 @@
 
   // ---------- local file paths ----------
   // Windows drive path, ~-relative path, or UNC path. Stops at whitespace/quotes/brackets so a
-  // path embedded in a sentence or list doesn't swallow a trailing period, comma or bracket.
+  // path embedded in a sentence or list doesn't swallow trailing punctuation.
   const PATH_RE = /(?:[A-Za-z]:\\|~[\\/]|\\\\(?=[^\s\\]))[^\s`"'()[\],;]*/g;
   function mkPathLink(text) {
     const a = document.createElement('a');
@@ -90,12 +98,29 @@
   let backoff = 1000;
   let retryTimer = 0;
   let selEl = null;
-  let doneCollapsed = false;
+  // Done to-dos older than a day sit behind the "Done (N)" fold line, which always starts folded.
+  let doneCollapsed = true;
+  const DONE_RECENT_MS = 24 * 3600 * 1000;
+  // Persisted fold states: the "I'm watching" sub-list and the Landed workstream group start closed.
+  const LS_WATCH_OPEN = 'workhub.watching.open';
+  const LS_LANDED_OPEN = 'workhub.landed.open';
+  const LANDED_MAX_AGE_MS = 3 * 24 * 3600 * 1000; // older landed cards sit behind "Show older"
+  let watchOpen = false;
+  let landedOpen = false;
+  let landedOlder = false;
+  try {
+    watchOpen = localStorage.getItem(LS_WATCH_OPEN) === '1';
+    landedOpen = localStorage.getItem(LS_LANDED_OPEN) === '1';
+  } catch (e) { /* storage may be blocked */ }
+  function saveFlag(key, on) {
+    try { localStorage.setItem(key, on ? '1' : '0'); } catch (e) { /* storage may be blocked */ }
+  }
   let groupMode = true;
   try { groupMode = localStorage.getItem('canvas.group') !== 'flat'; } catch (e) { /* storage may be blocked */ }
   const f = { states: new Set(), q: '' };
   const expanded = new Set();
   const expandedThreads = new Set(); // 'card:ID' or 'todo:tN'
+  const expandedTodos = new Set(); // to-do ids whose context panel is open
   const sentButtons = new Map(); // "cardId|label" -> expiry ms
   let cardMap = new Map();
 
@@ -157,18 +182,33 @@
     a.target = '_blank';
     return a;
   }
+  // The hub's own image route; mirrors IMAGE_SRC_RE in images.ts. Nothing else renders as an image.
+  const IMAGE_SRC_RE = /^\/images\/[0-9a-f]{64}\.(png|jpg|gif|webp)$/;
+  function mkImg(src, caption) {
+    const img = el('img', 'hub-img');
+    img.src = src;
+    img.alt = caption;
+    img.title = caption;
+    img.loading = 'lazy';
+    return img;
+  }
   function inline(parent, s, noBold) {
-    const re = /(\*\*([^*\n]+)\*\*|`([^`\n]+)`|https?:\/\/[^\s<>"']+)/g;
+    // Groups: 2/3 = ![caption](/images/...), 4/5 = [label](url), 6 = bold, 7 = code, else a bare URL.
+    const re = /(!\[([^\]\n]*)\]\((\/images\/[0-9a-f]{64}\.(?:png|jpg|gif|webp))\)|\[([^\]\n]+)\]\((https?:\/\/[^\s)<>"']+)\)|\*\*([^*\n]+)\*\*|`([^`\n]+)`|https?:\/\/[^\s<>"']+)/g;
     let last = 0;
     let m;
     while ((m = re.exec(s)) !== null) {
       if (m.index > last) parent.appendChild(document.createTextNode(s.slice(last, m.index)));
-      if (m[2] !== undefined && !noBold) {
+      if (m[3] !== undefined) {
+        parent.appendChild(mkImg(m[3], m[2]));
+      } else if (m[4] !== undefined) {
+        parent.appendChild(mkLink(m[5], m[4]));
+      } else if (m[6] !== undefined && !noBold) {
         const b = el('strong');
-        inline(b, m[2], true);
+        inline(b, m[6], true);
         parent.appendChild(b);
-      } else if (m[3] !== undefined) {
-        parent.appendChild(el('code', null, m[3]));
+      } else if (m[7] !== undefined) {
+        parent.appendChild(el('code', null, m[7]));
       } else if (m[0].charAt(0) === 'h') {
         let url = m[0];
         const trail = /[.,;:!?)\]}]+$/.exec(url);
@@ -182,50 +222,210 @@
     }
     if (last < s.length) parent.appendChild(document.createTextNode(s.slice(last)));
   }
-  function renderMd(text) {
-    const frag = document.createDocumentFragment();
-    const lines = String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n');
-    let i = 0;
-    let para = [];
-    let list = null;
-    const flushPara = () => {
-      if (!para.length) return;
-      const p = el('p');
-      para.forEach((ln, idx) => { if (idx) p.appendChild(document.createElement('br')); inline(p, ln); });
-      frag.appendChild(p);
-      para = [];
-    };
-    while (i < lines.length) {
-      const ln = lines[i];
-      if (/^\s*```/.test(ln)) {
-        flushPara(); list = null;
-        const buf = [];
-        i++;
-        while (i < lines.length && !/^\s*```/.test(lines[i])) { buf.push(lines[i]); i++; }
-        i++;
-        const pre = el('pre');
-        pre.appendChild(el('code', null, buf.join('\n')));
-        frag.appendChild(pre);
-        continue;
-      }
-      const m = /^\s*[-*]\s+(.*)$/.exec(ln);
-      if (m) {
-        flushPara();
-        if (!list) { list = el('ul'); frag.appendChild(list); }
-        const li = el('li');
-        inline(li, m[1]);
-        list.appendChild(li);
-        i++;
-        continue;
-      }
-      list = null;
-      if (!ln.trim()) { flushPara(); i++; continue; }
-      para.push(ln);
-      i++;
+  /** Card detail markdown. Shares the Sketch renderer (headings, lists, code, pipe tables). */
+  function renderMd(text) { return renderSketchMd(text); }
+
+  // ---------- image lightbox ----------
+  let lightbox = null;
+  function closeLightbox() { if (lightbox) lightbox.hidden = true; }
+  function openLightbox(img) {
+    if (!lightbox) {
+      lightbox = el('div', 'lightbox');
+      lightbox.hidden = true;
+      lightbox.setAttribute('role', 'dialog');
+      lightbox.setAttribute('aria-modal', 'true');
+      lightbox.append(el('img', 'lightbox-img'), el('div', 'lightbox-cap'));
+      lightbox.addEventListener('click', closeLightbox);
+      document.body.appendChild(lightbox);
     }
-    flushPara();
-    return frag;
+    lightbox.firstChild.src = img.getAttribute('src');
+    lightbox.firstChild.alt = img.alt || '';
+    lightbox.lastChild.textContent = img.alt || '';
+    lightbox.lastChild.hidden = !img.alt;
+    lightbox.hidden = false;
   }
+  document.addEventListener('click', (ev) => {
+    const t = ev.target;
+    if (t instanceof Element && t.matches('img.hub-img') && IMAGE_SRC_RE.test(t.getAttribute('src') || '')) openLightbox(t);
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && lightbox && !lightbox.hidden) { ev.stopPropagation(); closeLightbox(); }
+  }, true);
+
+  // ---------- pages: sandboxed frames + modal ----------
+  const PAGE_FRAMES = new Map();   // iframe element -> page id
+  const PAGE_MAX_ANSWER = 32768;
+  function pageTheme() {
+    const probe = el('div');
+    probe.style.cssText = 'position:absolute;visibility:hidden;width:0;height:0;background:var(--bg0)';
+    document.body.appendChild(probe);
+    const m = /rgba?\(\s*(\d+)[ ,]+(\d+)[ ,]+(\d+)/.exec(getComputedStyle(probe).backgroundColor || '');
+    probe.remove();
+    if (!m) return 'dark';
+    return (0.2126 * +m[1] + 0.7152 * +m[2] + 0.0722 * +m[3]) / 255 > 0.5 ? 'light' : 'dark';
+  }
+  function pruneFrames() {
+    PAGE_FRAMES.forEach((id, f) => { if (!f.isConnected) PAGE_FRAMES.delete(f); });
+  }
+  function releasePageFrame(f) { PAGE_FRAMES.delete(f); }
+  // Board theme tokens -> the frame's own variable names. The frame keeps its sandbox (no
+  // same-origin), so the values travel by postMessage and the frame sets them as custom properties.
+  const PAGE_THEME_VARS = {
+    bg: '--glass-solid', fg: '--text', muted: '--muted', line: '--line-strong', field: '--bg1', accent: '--accent',
+    ok: '--ok', warn: '--warn', bad: '--bad', radius: '--radius-sm', font: '--font', 'font-head': '--font-head', mono: '--mono',
+  };
+  function pageThemeMessage() {
+    const cs = getComputedStyle(document.documentElement);
+    const vars = {};
+    Object.keys(PAGE_THEME_VARS).forEach((k) => { const v = cs.getPropertyValue(PAGE_THEME_VARS[k]).trim(); if (v) vars[k] = v; });
+    return { type: 'workhub-theme', scheme: pageTheme(), vars };
+  }
+  function sendPageTheme(f, msg) {
+    if (f.contentWindow) f.contentWindow.postMessage(msg || pageThemeMessage(), '*');
+  }
+  new MutationObserver(() => {
+    pruneFrames();
+    if (PAGE_FRAMES.size === 0) return;
+    const msg = pageThemeMessage();
+    PAGE_FRAMES.forEach((id, f) => sendPageTheme(f, msg));
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class'] });
+  // autosize: the frame takes its content height (CSS caps it at 70vh, the page scrolls past that).
+  function createPageFrame(id, autosize) {
+    pruneFrames();
+    const f = document.createElement('iframe');
+    f.className = autosize ? 'page-frame autosize' : 'page-frame';
+    f.addEventListener('load', () => sendPageTheme(f));
+    f.setAttribute('sandbox', 'allow-scripts allow-forms');
+    f.setAttribute('referrerpolicy', 'no-referrer');
+    f.setAttribute('loading', 'lazy');
+    f.setAttribute('title', 'Page ' + id);
+    f.src = '/page-frame/' + encodeURIComponent(id) + '?theme=' + pageTheme();
+    PAGE_FRAMES.set(f, id);
+    return f;
+  }
+  function pageById(id) { return snap && Array.isArray(snap.pages) ? snap.pages.find((p) => p.id === id) || null : null; }
+  function cardPage(cardId) {
+    const all = snap && Array.isArray(snap.pages) ? snap.pages : [];
+    let best = null;
+    all.forEach((p) => {
+      if (p.kind === 'report' && p.cardId === cardId && (!best || String(p.updatedAt) > String(best.updatedAt))) best = p;
+    });
+    return best;
+  }
+  function pageTodo(id) {
+    if (!snap) return null;
+    return snap.todos.find((t) => t.pageId === id && t.state === 'open') || snap.todos.find((t) => t.pageId === id) || null;
+  }
+  async function handlePageSubmit(frame, id, answer) {
+    let text;
+    try { text = JSON.stringify(answer); } catch (e) { text = undefined; }
+    if (typeof text !== 'string' || !answer || typeof answer !== 'object' || Array.isArray(answer)) { toast('That answer could not be sent.', true); return; }
+    if (new TextEncoder().encode(text).length > PAGE_MAX_ANSWER) { toast('Answer is too large (32 KB limit).', true); return; }
+    const meta = pageById(id);
+    if (meta && meta.answeredAt) { toast('Already answered'); return; }
+    try {
+      await post({ type: 'page_submit', id, answer });
+      if (frame.contentWindow) frame.contentWindow.postMessage({ type: 'workhub-answered' }, '*');
+    } catch (err) {
+      const msg = String((err && err.message) || err);
+      if (/409|already/i.test(msg)) toast('Already answered');
+      else if (/413|large/i.test(msg)) toast('Answer is too large (32 KB limit).', true);
+      else toast('Answer failed: ' + msg, true);
+    }
+  }
+  window.addEventListener('message', (ev) => {
+    if (ev.origin !== 'null' || !ev.source) return;
+    let frame = null;
+    PAGE_FRAMES.forEach((id, f) => { if (f.isConnected && f.contentWindow === ev.source) frame = f; });
+    if (!frame) return;
+    const d = ev.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'workhub-height') {
+      const h = typeof d.height === 'number' ? d.height : NaN;
+      // border-box frame: add its border so content that fits exactly does not scroll.
+      if (Number.isFinite(h) && frame.classList.contains('autosize')) frame.style.height = Math.max(24, Math.min(20000, Math.ceil(h))) + (frame.offsetHeight - frame.clientHeight) + 'px';
+    } else if (d.type === 'workhub-submit') {
+      // Activation in the frame propagates up to the board: a page script cannot answer on load,
+      // only within a few seconds of the user clicking or typing.
+      if (navigator.userActivation && !navigator.userActivation.isActive) { toast('Ignored an answer the page sent without a click.', true); return; }
+      handlePageSubmit(frame, PAGE_FRAMES.get(frame), d.answer);
+    } else if (d.type === 'workhub-jump') {
+      // Scrolls the chat to a message (an evidence link on a skill-audit page); click-only, like submit.
+      if (navigator.userActivation && !navigator.userActivation.isActive) return;
+      if (typeof d.anchor !== 'string' || !/^(user|custom|assistant):\d{1,16}$/.test(d.anchor)) return;
+      closePageModal();
+      jumpToConversation({ sourceMessageId: d.anchor });
+    }
+  });
+
+  let pageModal = null;
+  function closePageModal() {
+    if (!pageModal) return;
+    const m = pageModal;
+    pageModal = null;
+    if (m.frame) releasePageFrame(m.frame);
+    m.root.remove();
+    if (m.opener && m.opener.isConnected && typeof m.opener.focus === 'function') m.opener.focus();
+  }
+  function modalBtn(label, title, fn) {
+    const b = el('button', 'icon-sm', label);
+    b.type = 'button';
+    b.title = title;
+    b.addEventListener('click', fn);
+    return b;
+  }
+  // Header follows the snapshot (title, Answered chip, jump buttons); the frame is kept as is.
+  function updatePageModal() {
+    if (!pageModal) return;
+    const m = pageModal;
+    const p = pageById(m.id);
+    if (!p) { closePageModal(); return; }
+    const t = pageTodo(m.id);
+    const card = t ? firstExistingCard(t) : null;
+    const ag = t && t.agentSession ? t.agentSession : null;
+    const sig = [p.title, p.kind, p.answeredAt || '', t ? t.id : '', (t && t.sourceMessageId) || '', card || '', ag ? 1 : 0].join('\u0001');
+    if (sig === m.sig) return;
+    m.sig = sig;
+    m.title.textContent = p.title;
+    m.kind.textContent = p.kind;
+    m.chip.hidden = !p.answeredAt;
+    m.jump.replaceChildren();
+    if (t && t.sourceMessageId) m.jump.appendChild(modalBtn('Jump to chat', 'Scroll the chat to the message this came from', () => { closePageModal(); jumpToConversation(t); }));
+    if (card) m.jump.appendChild(modalBtn('Open workstream', 'Jump to ' + card, () => { closePageModal(); jumpToCard(card); }));
+    if (ag) m.jump.appendChild(modalBtn('Open agent', ag.name || 'agent run', () => { closePageModal(); openTodoAgent(t); }));
+  }
+  function openPage(id) {
+    if (!pageById(id)) { toast('Page ' + id + ' not found', true); return; }
+    if (pageModal && pageModal.id === id) { updatePageModal(); return; }
+    const opener = pageModal ? pageModal.opener : document.activeElement;
+    closePageModal();
+    const root = el('div', 'page-modal');
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-modal', 'true');
+    root.setAttribute('aria-label', 'Page');
+    const box = el('div', 'page-modal-box');
+    const head = el('div', 'page-modal-head');
+    const title = el('h2', 'page-modal-title');
+    const kind = el('span', 'chip page-kind');
+    const chip = el('span', 'chip state-note answer', 'Answered');
+    chip.hidden = true;
+    const jump = el('div', 'page-modal-jump');
+    const closeBtn = modalBtn('Close', 'Close (Esc)', () => closePageModal());
+    head.append(title, kind, chip, jump, closeBtn);
+    const body = el('div', 'page-modal-body');
+    const frame = createPageFrame(id);
+    body.appendChild(frame);
+    box.append(head, body);
+    root.appendChild(box);
+    root.addEventListener('mousedown', (ev) => { if (ev.target === root) closePageModal(); });
+    document.body.appendChild(root);
+    pageModal = { id, root, frame, title, kind, chip, jump, opener, sig: '' };
+    updatePageModal();
+    closeBtn.focus();
+  }
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && pageModal && !(lightbox && !lightbox.hidden)) { ev.stopPropagation(); closePageModal(); }
+  }, true);
 
   // ---------- keyed list with diff render ----------
   const rm = () => reducedMq.matches;
@@ -275,7 +475,7 @@
     }
   }
   class KeyedList {
-    constructor(container) { this.c = container; this.m = new Map(); }
+    constructor(container, onRemove) { this.c = container; this.m = new Map(); this.onRemove = onRemove || null; }
     sync(items, key, create, update) {
       const seen = new Set();
       const nodes = [];
@@ -290,7 +490,7 @@
         nodes.push(r.el);
       }
       for (const [k, r] of this.m) {
-        if (!seen.has(k)) { leave(r.el); this.m.delete(k); }
+        if (!seen.has(k)) { if (this.onRemove) this.onRemove(r); leave(r.el); this.m.delete(k); }
       }
       if (this.c) place(this.c, nodes);
       return nodes;
@@ -401,7 +601,7 @@
   async function post(body) {
     const res = await fetch('/api/action', {
       method: 'POST',
-      headers: { 'X-Canvas-Token': TOKEN, 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
     let data = null;
@@ -473,13 +673,27 @@
     const ta = document.createElement('textarea');
     ta.placeholder = opts.placeholder || '';
     ta.maxLength = 1000;
+    box.appendChild(ta);
+    // Per-note toggle (e.g. "Send to lead" vs "Send to chief of staff"): only shown when the
+    // caller passes opts.toggle, which noteOnCard does when the card has a running lead.
+    let toggleInput = null;
+    if (opts.toggle) {
+      const toggleRow = el('div', 'textbox-toggle');
+      const label = document.createElement('label');
+      toggleInput = document.createElement('input');
+      toggleInput.type = 'checkbox';
+      toggleInput.checked = !!opts.toggle.defaultOn;
+      label.append(toggleInput, document.createTextNode(' ' + opts.toggle.label));
+      toggleRow.appendChild(label);
+      box.appendChild(toggleRow);
+    }
     const row = el('div', 'textbox-row');
     const send = el('button', 'tb-send', opts.submitLabel || 'Send');
     send.type = 'button';
     const cancel = el('button', 'tb-cancel', 'Cancel');
     cancel.type = 'button';
     row.append(send, cancel);
-    box.append(ta, row);
+    box.append(row);
     let closed = false;
     function close() {
       if (closed) return;
@@ -490,7 +704,7 @@
     function submit() {
       const v = ta.value.trim();
       if (!v) { close(); return; }
-      opts.onSubmit(v);
+      opts.onSubmit(v, toggleInput ? toggleInput.checked : undefined);
       close();
     }
     send.addEventListener('click', submit);
@@ -521,10 +735,16 @@
       toast('Decision failed: ' + err.message, true);
     });
   }
-  function addNoteOptimistic(arr, text) {
+  function addNoteOptimistic(arr, text, sentTo) {
     const next = arr.slice();
-    next.push({ t: new Date().toISOString(), who: 'user', text });
+    const entry = { t: new Date().toISOString(), who: 'user', text };
+    if (sentTo) entry.sentTo = sentTo;
+    next.push(entry);
     return next.slice(-50);
+  }
+  /** A running top-level lead for this card (tier lead, matched by label), or null. Drives the note composer's "Send to lead" toggle. */
+  function findRunningLeadForCard(cardId) {
+    return (snap.agents || []).find((a) => a.label === cardId && a.tier === 'lead' && a.status === 'running') || null;
   }
   function noteOnTodo(t, text) {
     t.thread = addNoteOptimistic(Array.isArray(t.thread) ? t.thread : [], text);
@@ -535,12 +755,12 @@
       if (d.snapshot) applySnapshot(d.snapshot);
     }).catch((err) => { toast('Note failed: ' + err.message, true); });
   }
-  function noteOnCard(c, text) {
-    c.thread = addNoteOptimistic(Array.isArray(c.thread) ? c.thread : [], text);
+  function noteOnCard(c, text, toLead, leadSessionName) {
+    c.thread = addNoteOptimistic(Array.isArray(c.thread) ? c.thread : [], text, toLead ? leadSessionName : null);
     expandedThreads.add('card:' + c.id);
     renderAll();
     if (demo) return;
-    post({ type: 'note', target: 'card', id: c.id, text }).then((d) => {
+    post({ type: 'note', target: 'card', id: c.id, text, toLead }).then((d) => {
       if (d.snapshot) applySnapshot(d.snapshot);
     }).catch((err) => { toast('Note failed: ' + err.message, true); });
   }
@@ -589,10 +809,11 @@
     else if (nav === 'todo') {
       const t = snap.todos.find((x) => x.id === selEl.dataset.id);
       if (!t) return;
-      if (t.kind === 'decision') {
+      toggleTodoOpen(t.id);
+      if (t.kind === 'decision' && expandedTodos.has(t.id)) {
         const b = selEl.querySelector('.opt');
         if (b) b.focus();
-      } else toggleTodo(t);
+      }
     }
   }
 
@@ -623,22 +844,69 @@
     let r = cards.m.get(id);
     if (!r && cardMap.has(id)) { clearFilters(); r = cards.m.get(id); }
     if (!r) { toast('Card ' + id + ' not found', true); return; }
+    if (!r.el.isConnected && r.c && r.c.state === 'landed') {
+      // Folded away (Landed group closed, or the card is older than 3 days): open it up first.
+      landedOpen = true; landedOlder = true;
+      saveFlag(LS_LANDED_OPEN, true);
+      renderCards();
+    }
     toggleCard(id, true);
     select(r.el, false);
     scrollTo(r.el);
     highlight(r.el);
   }
   function jumpToTodo(id) {
-    let r = listOpen.m.get(id) || listDone.m.get(id);
-    if (!r) { clearFilters(); r = listOpen.m.get(id) || listDone.m.get(id); }
+    const find = () => needsList.m.get(id) || listWatch.m.get(id) || listDone.m.get(id);
+    let r = find();
+    if (!r) { clearFilters(); r = find(); }
     if (!r) { toast('To-do ' + id + ' not found', true); return; }
-    if (listDone.m.has(id) && doneCollapsed) { doneCollapsed = false; renderTodoSection(); }
+    if (listDone.m.has(id) && doneCollapsed && r.el.classList.contains('old-done')) { doneCollapsed = false; renderQueue(); }
+    if (listWatch.m.has(id) && !watchOpen) { watchOpen = true; saveFlag(LS_WATCH_OPEN, true); renderQueue(); }
     select(r.el, false);
     scrollTo(r.el);
     highlight(r.el);
   }
 
   // ---------- todo nodes ----------
+  function toggleTodoOpen(id, force) {
+    const open = force != null ? force : !expandedTodos.has(id);
+    if (open) expandedTodos.add(id); else expandedTodos.delete(id);
+    renderAll();
+  }
+  // Opens the chat drawer if needed and waits for its first transcript render. Resolves to the
+  // chat instance, or null (after a toast) when the host is not running or does not answer.
+  async function chatReady() {
+    if (!HOST_BASE) { toast('Chat host not running.', true); return null; }
+    if (chatMode === 'closed') openChat();
+    await ensureChatMounted();
+    if (!chatInstance) { toast('Chat host not running.', true); return null; }
+    const ok = await Promise.race([chatInstance.ready.then(() => true), new Promise((res) => setTimeout(() => res(false), 8000))]);
+    if (!ok) { toast('Chat host is not answering.', true); return null; }
+    return chatInstance;
+  }
+  async function jumpToConversation(t) {
+    if (!t.sourceMessageId) return;
+    const chat = await chatReady();
+    if (!chat) return;
+    hostApi('/api/jump', { method: 'POST', body: JSON.stringify({ anchor: t.sourceMessageId }) })
+      .catch((err) => toast('Jump failed: ' + err.message, true));
+  }
+  async function openTodoAgent(t) {
+    const s = t.agentSession;
+    if (!s) return;
+    let id = s.id || '';
+    if (!id) {
+      const run = (snap.agents || []).find((a) => a.sessionName === s.name);
+      if (run) id = run.id;
+    }
+    if (!id) { toast('That agent run is no longer on record.', true); return; }
+    const chat = await chatReady();
+    if (chat) chat.openAgent(id);
+  }
+  function firstExistingCard(t) {
+    for (let i = 0; i < t.cardIds.length; i++) if (cardMap.has(t.cardIds[i])) return t.cardIds[i];
+    return null;
+  }
   function startEditTodo(r) {
     if (!r.t || r.t.kind !== 'todo' || r.editing) return;
     r.editing = true;
@@ -677,21 +945,30 @@
     const dia = el('span', 'dia', '\u25C6');
     mark.append(label, dia);
     const body = el('div', 'todo-body');
+    const line = el('div', 'todo-line');
     const textRow = el('div', 'todo-text');
     const text = el('span');
-    const watchChip = el('span', 'chip watching-chip', 'watching');
-    watchChip.hidden = true;
+    const ownerChip = el('span', 'chip owner-chip');
+    const stateChip = el('span', 'chip state-note');
+    stateChip.hidden = true;
     const editBtn = el('button', 'icon-sm edit-btn', 'Edit');
     editBtn.type = 'button';
     editBtn.title = 'Edit this to-do (or double-click the text)';
-    // Text row holds only the text: anything else in this flex row (the chip, the Edit button)
-    // reserved its width on every wrapped line and squeezed the text into a narrow strip.
+    // Text row holds only the text so the headline can take the whole line and ellipsize.
     textRow.append(text);
     const meta = el('div', 'todo-meta');
     // The chip lives beside meta in a wrapper of its own because updateTodo rebuilds meta with
     // replaceChildren whenever the linked cards change.
     const metaRow = el('div', 'todo-meta-row');
-    metaRow.append(watchChip, meta);
+    const pageChip = el('span', 'chip page-chip', 'page');
+    pageChip.hidden = true;
+    pageChip.title = 'Opens a page';
+    metaRow.append(ownerChip, stateChip, pageChip, meta);
+    line.append(textRow, metaRow);
+    // Context panel: hidden until the row is expanded (grid 0fr -> 1fr, same trick as card detail).
+    const panel = el('div', 'todo-panel');
+    const panelInner = el('div', 'todo-panel-inner');
+    const jumpRow = el('div', 'todo-jump');
     const actions = el('div', 'todo-actions');
     const noteRow = el('div', 'note-row');
     const chatBtn = el('button', 'icon-sm chat-about-btn', 'Chat');
@@ -709,11 +986,19 @@
     const threadList = el('div', 'thread');
     threadList.hidden = true;
     const boxSlot = el('div', 'box-slot');
-    body.append(textRow, metaRow, actions, noteRow, threadList, boxSlot);
+    // Padding lives on the inner body: the clipping wrapper must be able to shrink to zero height.
+    const panelBody = el('div', 'todo-panel-body');
+    const pageBox = el('div', 'todo-page');
+    pageBox.hidden = true;
+    panelBody.append(pageBox, jumpRow, actions, noteRow, threadList, boxSlot);
+    panelInner.appendChild(panelBody);
+    panel.appendChild(panelInner);
+    body.append(line, panel);
     root.append(mark, body);
     const r = {
-      el: root, cb, text, watchChip, meta, actions, noteBtn, ownerBtn, threadToggle, threadList, boxSlot, editBtn,
-      t: null, sigMeta: '', sigAct: '', sigThread: '', editing: false, ctx,
+      el: root, cb, text, ownerChip, stateChip, meta, actions, noteBtn, ownerBtn, threadToggle, threadList, boxSlot, editBtn,
+      pageChip, jumpRow, pageBox,
+      t: null, sigMeta: '', sigAct: '', sigThread: '', sigCtx: '', sigPage: '', pageFrame: null, editing: false, ctx,
     };
     cb.addEventListener('change', () => { if (r.t) toggleTodo(r.t); });
     text.addEventListener('dblclick', () => startEditTodo(r));
@@ -732,6 +1017,11 @@
       if (expandedThreads.has(key)) expandedThreads.delete(key); else expandedThreads.add(key);
       renderAll();
     });
+    line.addEventListener('click', (ev) => {
+      if (ev.target.closest('button, a, input, label')) return;
+      if (!r.t) return;
+      toggleTodoOpen(r.t.id);
+    });
     if (ctx !== 'card') {
       root.addEventListener('click', (ev) => {
         if (ev.target.closest('button, a, input, label')) return;
@@ -749,16 +1039,26 @@
     if (r.cb.checked !== (t.state === 'done')) r.cb.checked = t.state === 'done';
     setAttr(r.cb, 'aria-label', t.text);
     setTextLinkified(r.text, t.text);
-    setAttr(r.text, 'title', t.id + '\ncreated ' + fullTime(t.createdAt) + '\nupdated ' + fullTime(t.updatedAt));
+    setAttr(r.text, 'title', t.text + '\n\n' + t.id + '\ncreated ' + fullTime(t.createdAt) + '\nupdated ' + fullTime(t.updatedAt));
+    toggleCls(r.el, 'open', expandedTodos.has(t.id));
+    setAttr(r.el, 'aria-expanded', expandedTodos.has(t.id) ? 'true' : 'false');
     if (!fresh && prevState && prevState !== t.state) flash(r.el);
 
     r.editBtn.hidden = t.kind !== 'todo';
     const watching = t.kind === 'todo' && t.owner === 'cos';
     toggleCls(r.el, 'watching', watching);
-    r.watchChip.hidden = !watching;
+    setText(r.ownerChip, watching ? 'watching' : 'you');
+    setAttr(r.ownerChip, 'title', watching ? 'The chief of staff is watching this' : 'Waiting on you');
+    const stateText = t.state === 'open' ? '' : t.kind === 'decision' ? '\u2713 answered' + (t.answer == null ? '' : ': ' + t.answer) : t.state;
+    r.stateChip.hidden = stateText === '';
+    setText(r.stateChip, stateText);
+    toggleCls(r.stateChip, 'answer', t.kind === 'decision' && t.state !== 'open');
+    r.pageChip.hidden = !t.pageId;
+    updateTodoPage(r, t);
+    updateTodoContext(r, t);
     r.ownerBtn.hidden = t.kind === 'decision';
     setText(r.ownerBtn, watching ? 'Needs me' : 'Watching');
-    setAttr(r.ownerBtn, 'title', watching ? 'Mark this as something you must do' : 'Mark this as a chief-of-staff watch item, not something you must do');
+    setAttr(r.ownerBtn, 'title', watching ? 'Mark this as something the user must do' : 'Mark this as a chief-of-staff watch item, not something the user must do');
 
     const threadKey = 'todo:' + t.id;
     const thread = Array.isArray(t.thread) ? t.thread : [];
@@ -772,12 +1072,13 @@
       r.threadList.hidden = !threadOpen || thread.length === 0;
       r.threadList.replaceChildren();
       if (threadOpen) {
-        thread.forEach((entry) => {
+        thread.slice().reverse().forEach((entry) => {
           const row = el('div', 'thread-entry');
           row.dataset.who = entry.who;
           const metaRow = el('div', 'thread-meta');
           metaRow.append(el('span', 'thread-who', entry.who === 'lead' ? 'Lead' : 'You'), timeEl(entry.t, 'clock'));
           row.append(metaRow, el('div', 'thread-text', entry.text));
+          if (entry.sentTo) row.append(el('div', 'thread-sentto', '→ sent to ' + entry.sentTo));
           r.threadList.appendChild(row);
         });
       }
@@ -787,7 +1088,7 @@
     if (metaSig !== r.sigMeta) {
       r.sigMeta = metaSig;
       r.meta.replaceChildren();
-      t.cardIds.forEach((id) => {
+      t.cardIds.slice(0, 2).forEach((id) => {
         const c = cardMap.get(id);
         if (!c) { r.meta.appendChild(el('span', 'chip card-chip missing', id)); return; }
         const b = el('button', 'chip card-chip', id);
@@ -797,6 +1098,11 @@
         b.addEventListener('click', () => jumpToCard(id));
         r.meta.appendChild(b);
       });
+      if (t.cardIds.length > 2) {
+        const more = el('span', 'chip card-chip more-chip', '+' + (t.cardIds.length - 2));
+        more.title = t.cardIds.slice(2).join(', ');
+        r.meta.appendChild(more);
+      }
     }
     const actSig = t.kind + '|' + t.state + '|' + (t.answer || '') + '|' + (t.options || []).join('\u0001');
     if (actSig !== r.sigAct) {
@@ -818,11 +1124,63 @@
             r.boxSlot.appendChild(box);
           });
           r.actions.appendChild(otherBtn);
-        } else {
-          r.actions.appendChild(el('span', 'chip answer', '\u2713 ' + (t.answer == null ? 'answered' : t.answer)));
         }
       }
     }
+  }
+  // The jump part of the panel. Rebuilt only when its inputs change, so a snapshot re-render
+  // never disturbs a note box open further down the panel.
+  // The page shows inline only while the row is expanded; a collapsed row holds no frame.
+  function updateTodoPage(r, t) {
+    const page = t.pageId && expandedTodos.has(t.id) ? pageById(t.pageId) : null;
+    const sig = page ? [page.id, page.updatedAt, page.answeredAt || ''].join('\u0001') : '';
+    if (sig === r.sigPage) return;
+    r.sigPage = sig;
+    if (r.pageFrame) { releasePageFrame(r.pageFrame); r.pageFrame = null; }
+    r.pageBox.replaceChildren();
+    r.pageBox.hidden = !page;
+    if (!page) return;
+    r.pageFrame = createPageFrame(page.id, true);
+    r.pageBox.appendChild(r.pageFrame);
+  }
+  function updateTodoContext(r, t) {
+    const src = t.sourceMessageId || '';
+    const ag = t.agentSession || null;
+    const card = firstExistingCard(t) || '';
+    const pageId = t.pageId && pageById(t.pageId) ? t.pageId : '';
+    const sig = [src, ag ? (ag.name || '') + '/' + (ag.id || '') : '', card, pageId].join('\u0001');
+    if (sig === r.sigCtx) return;
+    r.sigCtx = sig;
+    r.jumpRow.replaceChildren();
+    if (pageId) {
+      const b = el('button', 'icon-sm', 'Open large');
+      b.type = 'button';
+      b.title = 'Open this page in a large window';
+      b.addEventListener('click', (ev) => { ev.stopPropagation(); openPage(pageId); });
+      r.jumpRow.appendChild(b);
+    }
+    if (src) {
+      const b = el('button', 'icon-sm', 'Jump to conversation');
+      b.type = 'button';
+      b.title = 'Scroll the chat to the message this came from';
+      b.addEventListener('click', (ev) => { ev.stopPropagation(); jumpToConversation(r.t); });
+      r.jumpRow.appendChild(b);
+    }
+    if (card) {
+      const b = el('button', 'icon-sm', 'Open workstream');
+      b.type = 'button';
+      b.title = 'Jump to ' + card;
+      b.addEventListener('click', (ev) => { ev.stopPropagation(); const id = firstExistingCard(r.t); if (id) jumpToCard(id); });
+      r.jumpRow.appendChild(b);
+    }
+    if (ag) {
+      const b = el('button', 'icon-sm', 'Open agent');
+      b.type = 'button';
+      b.title = ag.name || 'agent run';
+      b.addEventListener('click', (ev) => { ev.stopPropagation(); openTodoAgent(r.t); });
+      r.jumpRow.appendChild(b);
+    }
+    r.jumpRow.hidden = r.jumpRow.children.length === 0;
   }
   const todoKey = (t) => t.id;
 
@@ -830,8 +1188,11 @@
   function createCard() {
     const root = el('article', 'card');
     root.dataset.nav = 'card';
-    const toggle = el('button', 'card-toggle');
-    toggle.type = 'button';
+    // The whole header is one line: id, title, state chip, status, updated time, caret. It is a
+    // div (not a button) because the status can hold path links, and a link cannot sit in a button.
+    const toggle = el('div', 'card-toggle');
+    toggle.setAttribute('role', 'button');
+    toggle.tabIndex = 0;
     toggle.setAttribute('aria-expanded', 'false');
     const id = el('span', 'card-id');
     const title = el('span', 'card-title');
@@ -842,11 +1203,11 @@
     const caret = el('span', 'caret', '\u25B8');
     caret.setAttribute('aria-hidden', 'true');
     const time = timeEl('', 'ago', 'updated ');
-    toggle.append(id, title, chip, time, caret);
-    const status = el('p', 'card-status');
+    const status = el('span', 'card-status');
+    toggle.append(id, title, chip, status, time, caret);
     const prSlot = el('span', 'pr-slot');
-    const line2 = el('div', 'card-line2');
-    line2.append(status, prSlot);
+    const pageBox = el('div', 'card-page');
+    pageBox.hidden = true;
 
     const agentsBox = el('div', 'card-agents');
 
@@ -855,9 +1216,11 @@
     const inner = el('div', 'detail-inner');
     const md = el('div', 'md');
     const links = el('div', 'detail-links');
+    const imgs = el('div', 'detail-images');
     const btns = el('div', 'detail-buttons');
     const todosBox = el('div', 'linked-todos');
-    todosBox.appendChild(el('h4', null, 'Linked to-dos'));
+    const todosHead = el('h4', null, 'Open to-dos');
+    todosBox.appendChild(todosHead);
     const todoList = el('div', 'list');
     todosBox.appendChild(todoList);
     const notesBox = el('div', 'notes-box');
@@ -881,21 +1244,42 @@
     historyBox.appendChild(el('h4', null, 'History'));
     const historyList = el('div', 'history-list');
     historyBox.appendChild(historyList);
-    inner.append(md, links, btns, todosBox, notesBox, historyBox);
+    inner.append(pageBox, md, prSlot, agentsBox, links, imgs, btns, todosBox, notesBox, historyBox);
     detail.appendChild(inner);
     wrap.appendChild(detail);
-    root.append(toggle, line2, agentsBox, wrap);
+    root.append(toggle, wrap);
 
     const r = {
-      el: root, toggle, id, title, chip, chipText, status, prSlot, time, md, links, btns, todosBox, noteBtn, threadToggle, threadList, boxSlot, historyList, agentsBox,
+      el: root, toggle, id, title, chip, chipText, status, prSlot, time, pageBox, md, links, imgs, btns, todosBox, todosHead, noteBtn, threadToggle, threadList, boxSlot, historyList, agentsBox,
       todoList: new KeyedList(todoList), c: null, sigDetail: '', sigPr: '', sigBtn: '', sigThread: '', state: null,
+      sigPage: '', pageFrame: null,
     };
-    toggle.addEventListener('click', () => toggleCard(r.c.id));
+    r.dropPage = () => {
+      if (r.pageFrame) { releasePageFrame(r.pageFrame); r.pageFrame = null; }
+      r.sigPage = '';
+      r.pageBox.replaceChildren();
+      r.pageBox.hidden = true;
+    };
+    toggle.addEventListener('click', (ev) => {
+      if (ev.target.closest('a, button')) return;
+      toggleCard(r.c.id);
+    });
+    toggle.addEventListener('keydown', (ev) => {
+      if (ev.target !== toggle || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+      ev.preventDefault();
+      toggleCard(r.c.id);
+    });
     chatBtn.addEventListener('click', (ev) => { ev.stopPropagation(); chatAbout(r.c.id, r.c.title); });
     noteBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       if (r.boxSlot.firstChild) { r.boxSlot.firstChild.close(); return; }
-      const box = makeTextBox({ placeholder: 'Add a note…', submitLabel: 'Add note', onSubmit: (txt) => noteOnCard(r.c, txt) });
+      const lead = findRunningLeadForCard(r.c.id);
+      const box = makeTextBox({
+        placeholder: 'Add a note…',
+        submitLabel: 'Add note',
+        toggle: lead ? { label: 'Send to lead (' + lead.sessionName + ')', defaultOn: true } : null,
+        onSubmit: (txt, sendToLead) => noteOnCard(r.c, txt, lead ? sendToLead !== false : false, lead ? lead.sessionName : null),
+      });
       r.boxSlot.appendChild(box);
     });
     threadToggle.addEventListener('click', (ev) => {
@@ -948,14 +1332,37 @@
 
     const links = Array.isArray(c.links) ? c.links : [];
     const buttons = Array.isArray(c.buttons) ? c.buttons : [];
-    const sigDetail = (c.detail || '') + '\u0001' + JSON.stringify(links);
+    const images = (Array.isArray(c.images) ? c.images : []).filter((i) => i && typeof i.src === 'string' && IMAGE_SRC_RE.test(i.src));
+    const page = cardPage(c.id);
+    const pageSig = page ? [page.id, page.updatedAt, page.answeredAt || ''].join('\u0001') : '';
+    if (pageSig !== r.sigPage) {
+      r.dropPage();
+      r.sigPage = pageSig;
+      if (page) {
+        const bar = el('div', 'card-page-bar');
+        bar.appendChild(modalBtn('Open large', 'Open this page in a large window', () => openPage(page.id)));
+        r.pageFrame = createPageFrame(page.id, true);
+        r.pageBox.append(bar, r.pageFrame);
+        r.pageBox.hidden = false;
+      }
+    }
+    const sigDetail = (page ? 'P' : '') + (c.detail || '') + '\u0001' + JSON.stringify(links) + '\u0001' + JSON.stringify(images);
     if (sigDetail !== r.sigDetail) {
       r.sigDetail = sigDetail;
       r.md.replaceChildren(renderMd(c.detail || ''));
       linkifyPathsInDom(r.md);
-      r.md.hidden = !c.detail;
+      r.md.hidden = !c.detail || !!page;
       r.links.replaceChildren();
       links.forEach((l) => r.links.appendChild(mkLink(l.url, l.label || l.url, 'chip')));
+      r.imgs.replaceChildren();
+      r.imgs.hidden = images.length === 0;
+      images.forEach((i) => {
+        const cap = String(i.caption || '');
+        const fig = el('figure', 'hub-figure');
+        fig.appendChild(mkImg(i.src, cap));
+        if (cap) fig.appendChild(el('figcaption', null, cap));
+        r.imgs.appendChild(fig);
+      });
     }
     const sigBtn = buttons.join('\u0001');
     if (sigBtn !== r.sigBtn) {
@@ -971,8 +1378,9 @@
       });
     }
 
-    const linked = snap.todos.filter((t) => t.cardIds.includes(c.id));
+    const linked = snap.todos.filter((t) => t.cardIds.includes(c.id) && t.state === 'open');
     r.todosBox.hidden = linked.length === 0;
+    setText(r.todosHead, 'Open to-dos (' + linked.length + ')');
     r.todoList.sync(sortTodos(linked), todoKey, () => createTodo('card'), updateTodo);
 
     const threadKey = 'card:' + c.id;
@@ -987,12 +1395,13 @@
       r.threadList.hidden = !threadOpen || thread.length === 0;
       r.threadList.replaceChildren();
       if (threadOpen) {
-        thread.forEach((entry) => {
+        thread.slice().reverse().forEach((entry) => {
           const row = el('div', 'thread-entry');
           row.dataset.who = entry.who;
           const metaRow = el('div', 'thread-meta');
           metaRow.append(el('span', 'thread-who', entry.who === 'lead' ? 'Lead' : 'You'), timeEl(entry.t, 'clock'));
           row.append(metaRow, el('div', 'thread-text', entry.text));
+          if (entry.sentTo) row.append(el('div', 'thread-sentto', '→ sent to ' + entry.sentTo));
           r.threadList.appendChild(row);
         });
       }
@@ -1005,21 +1414,45 @@
   // ---------- card history (lazy per-card timeline, fetched on expand) ----------
   const cardHistoryCache = new Map(); // cardId -> { sig, loading, events }
   async function fetchHistory(cardId) {
-    const res = await fetch('/api/history?card=' + encodeURIComponent(cardId), { headers: { 'X-Canvas-Token': TOKEN }, cache: 'no-store' });
+    const res = await fetch('/api/history?card=' + encodeURIComponent(cardId), { cache: 'no-store' });
     if (!res.ok) { const e = new Error('HTTP ' + res.status); e.status = res.status; throw e; }
     return res.json();
   }
+  // Kinds logged from extensions/subagent via the Symbol.for('pi.canvas') registry (dispatch,
+  // resume, steer, report_up, result) get a friendlier label than the raw kind; anything else
+  // (feed, note, reply, decision, todo...) falls back to its own kind string.
+  const HISTORY_KIND_LABELS = {
+    dispatch: 'Dispatched', resume: 'Resumed', steer: 'Steered', report_up: 'Progress note', result: 'Result',
+  };
+  const HISTORY_COLLAPSE_AT = 300;
   function renderHistoryList(container, events) {
     container.replaceChildren();
     if (!events || events.length === 0) {
       container.appendChild(el('div', 'history-empty', 'No history yet.'));
       return;
     }
-    events.forEach((ev) => {
+    // The server returns events oldest-first; show the newest on top.
+    events.slice().reverse().forEach((ev) => {
       const row = el('div', 'history-entry');
+      row.dataset.kind = ev.kind;
       const metaRow = el('div', 'history-meta');
-      metaRow.append(timeEl(ev.t, 'clock'), el('span', 'history-kind', ev.kind));
-      row.append(metaRow, el('div', 'history-text', ev.text));
+      metaRow.append(timeEl(ev.t, 'clock'), el('span', 'history-kind', HISTORY_KIND_LABELS[ev.kind] || ev.kind));
+      row.append(metaRow);
+      const text = ev.text || '';
+      const long = text.length > HISTORY_COLLAPSE_AT;
+      const textEl = el('div', 'history-text', long ? text.slice(0, HISTORY_COLLAPSE_AT) + '…' : text);
+      row.append(textEl);
+      if (long) {
+        const moreBtn = el('button', 'icon-sm history-more', 'Show more');
+        moreBtn.type = 'button';
+        let open = false;
+        moreBtn.addEventListener('click', () => {
+          open = !open;
+          setText(textEl, open ? text : text.slice(0, HISTORY_COLLAPSE_AT) + '…');
+          setText(moreBtn, open ? 'Show less' : 'Show more');
+        });
+        row.append(moreBtn);
+      }
       container.appendChild(row);
     });
   }
@@ -1227,9 +1660,9 @@
 
   // ---------- section renderers ----------
   const needsList = new KeyedList($('needs-list'));
-  const listOpen = new KeyedList($('todo-open'));
+  const listWatch = new KeyedList($('todo-watch'));
   const listDone = new KeyedList($('todo-done'));
-  const cards = new KeyedList(null);
+  const cards = new KeyedList(null, (r) => { if (r.dropPage) r.dropPage(); });
   const feedList = new KeyedList($('feed'));
   const groups = new Map();
 
@@ -1241,30 +1674,36 @@
       return Date.parse(b.updatedAt) - Date.parse(a.updatedAt);
     });
   }
-  function renderNeeds() {
-    const items = snap.todos.filter((t) => t.state === 'open' && t.owner !== 'cos' && todoMatches(t));
-    // decisions first, then newest first
-    items.sort((a, b) => (a.kind === b.kind ? Date.parse(b.createdAt) - Date.parse(a.createdAt) : a.kind === 'decision' ? -1 : 1));
-    needsList.sync(items, todoKey, () => createTodo('needs'), updateTodo);
-    setText($('needs-sec-count'), snap.needsCount);
-    $('needs-empty').hidden = items.length > 0;
-    $('needs-empty').textContent = snap.needsCount > 0 && items.length === 0 ? 'Open items are hidden by the filter.' : 'Nothing is waiting for you.';
-    toggleCls($('needs'), 'has-items', snap.needsCount > 0);
-  }
-  function renderTodoSection() {
+  // "Your queue": open items that need the user (decisions first, then to-dos), then a collapsible
+  // list of items the chief of staff is only watching, then done items.
+  function renderQueue() {
     const all = snap.todos.filter(todoMatches);
-    const open = sortTodos(all.filter((t) => t.state === 'open'));
+    const mine = all.filter((t) => t.state === 'open' && t.owner !== 'cos');
+    mine.sort((a, b) => (a.kind === b.kind ? Date.parse(b.createdAt) - Date.parse(a.createdAt) : a.kind === 'decision' ? -1 : 1));
+    const watching = sortTodos(all.filter((t) => t.state === 'open' && t.owner === 'cos'));
     const done = sortTodos(all.filter((t) => t.state !== 'open'));
-    listOpen.sync(open, todoKey, () => createTodo('list'), updateTodo);
+    needsList.sync(mine, todoKey, () => createTodo('needs'), updateTodo);
+    listWatch.sync(watching, todoKey, () => createTodo('list'), updateTodo);
     listDone.sync(done, todoKey, () => createTodo('list'), updateTodo);
-    setText($('todos-count'), open.length + '/' + all.length);
-    const tg = $('done-toggle');
-    setText(tg, (doneCollapsed ? 'Show done (' : 'Hide done (') + done.length + ')');
-    setAttr(tg, 'aria-expanded', doneCollapsed ? 'false' : 'true');
-    tg.hidden = done.length === 0;
-    toggleCls($('todo-done'), 'collapsed', doneCollapsed);
-    $('todos-empty').hidden = all.length > 0;
-    $('todos-empty').textContent = snap.todos.length > 0 && all.length === 0 ? 'No to-dos match the filter.' : 'No to-dos.';
+    // Done in the last day stays listed under the fold line; older ones only show unfolded.
+    done.forEach((t) => {
+      const r = listDone.m.get(t.id);
+      if (r) toggleCls(r.el, 'old-done', Date.now() - Date.parse(t.updatedAt) >= DONE_RECENT_MS);
+    });
+    setText($('needs-sec-count'), snap.needsCount);
+    const empty = $('needs-empty');
+    empty.hidden = mine.length > 0;
+    empty.textContent = snap.needsCount > 0 && mine.length === 0 ? 'Open items are hidden by the filter.' : 'Nothing is waiting for you.';
+    toggleCls($('queue'), 'has-items', snap.needsCount > 0);
+    const wg = $('watch-group');
+    wg.hidden = watching.length === 0;
+    setText($('watch-toggle-text'), 'Watching (' + watching.length + ')');
+    setAttr($('watch-toggle'), 'aria-expanded', watchOpen ? 'true' : 'false');
+    toggleCls($('todo-watch'), 'collapsed', !watchOpen);
+    $('done-group').hidden = done.length === 0;
+    setText($('done-toggle-text'), 'Done (' + done.length + ')');
+    setAttr($('done-toggle'), 'aria-expanded', doneCollapsed ? 'false' : 'true');
+    toggleCls($('todo-done'), 'folded', doneCollapsed);
   }
   function buildGroups() {
     const box = $('ws-groups');
@@ -1275,8 +1714,24 @@
       head.append(el('span', null, STATE_LABEL[s]), el('span', 'count', '0'));
       const list = el('div', 'list');
       g.append(head, list);
+      const gr = { g, count: head.lastChild, label: head.firstChild, list, older: null };
+      if (s === 'landed') {
+        // Collapsed by default: the head becomes one clickable "Landed (N)" line, and cards
+        // older than LANDED_MAX_AGE_MS hide behind a "Show older" link below the list.
+        const fold = el('button', 'group-fold');
+        fold.type = 'button';
+        fold.append(gr.label, gr.count);
+        head.replaceChildren(fold);
+        fold.addEventListener('click', () => { landedOpen = !landedOpen; saveFlag(LS_LANDED_OPEN, landedOpen); if (snap) renderCards(); });
+        const older = el('button', 'link-btn older-btn');
+        older.type = 'button';
+        older.addEventListener('click', () => { landedOlder = !landedOlder; if (snap) renderCards(); });
+        g.appendChild(older);
+        gr.fold = fold;
+        gr.older = older;
+      }
       box.appendChild(g);
-      groups.set(s, { g, count: head.lastChild, list });
+      groups.set(s, gr);
     });
   }
   function renderCards() {
@@ -1292,10 +1747,31 @@
     if (groupMode) {
       STATES.forEach((s) => {
         const gr = groups.get(s);
-        const mine = sorted.filter((c) => c.state === s);
+        let mine = sorted.filter((c) => c.state === s);
+        if (s === 'landed') {
+          // An active filter shows everything that matches; otherwise stale landed cards fold away.
+          const filtering = f.q !== '' || f.states.size > 0;
+          const fresh = mine.filter((c) => Date.now() - Date.parse(c.updatedAt) < LANDED_MAX_AGE_MS);
+          const olderCount = mine.length - fresh.length;
+          const open = landedOpen || filtering;
+          const showOlder = landedOlder || filtering;
+          const shown = showOlder ? mine : fresh;
+          setText(gr.label, 'Landed');
+          setText(gr.count, fresh.length);
+          setAttr(gr.fold, 'aria-expanded', open ? 'true' : 'false');
+          toggleCls(gr.g, 'folded', !open);
+          gr.older.hidden = !open || filtering || olderCount === 0;
+          setText(gr.older, landedOlder ? 'Hide older' : 'Show older (' + olderCount + ')');
+          const wanted = new Set(shown.map((c) => nodesById.get(c.id)));
+          Array.from(gr.list.children).forEach((n) => { if (!wanted.has(n) && !n.classList.contains('leaving')) n.remove(); });
+          place(gr.list, shown.map((c) => nodesById.get(c.id)));
+          gr.g.hidden = mine.length === 0;
+          return;
+        }
         place(gr.list, mine.map((c) => nodesById.get(c.id)));
         setText(gr.count, mine.length);
-        gr.g.hidden = mine.length === 0;
+        // Done cards prune themselves after 24h; keep them out of the way unless a filter asks for them.
+        gr.g.hidden = mine.length === 0 || (s === 'done' && f.q === '' && f.states.size === 0);
       });
     } else {
       place($('ws-flat'), nodes);
@@ -1361,9 +1837,7 @@
   // ---------- sketch (part 3) ----------
   let sanitizeFragmentFn = null;
   let sanitizeFailed = false;
-  // Every asset on this server needs ?t= (see server.ts: pages, assets and SSE use the query
-  // token); a bare import('./sanitize.js') got a 401 and the sketch panel hung re-rendering.
-  const sanitizeLoading = import('./sanitize.js?t=' + encodeURIComponent(TOKEN))
+  const sanitizeLoading = import('./sanitize.js')
     .then((m) => { sanitizeFragmentFn = m.sanitizeFragment; })
     .catch(() => { sanitizeFailed = true; });
   let activeSketch = '';
@@ -1377,7 +1851,7 @@
     if (s.endsWith('|')) s = s.slice(0, -1);
     return s.split('|').map((c) => c.trim());
   }
-  /** Same as renderMd, plus GFM-ish pipe tables (used only by the Sketch panel). */
+  /** Markdown-ish renderer with GFM-ish pipe tables (Sketch panel and card detail). */
   function renderSketchMd(text) {
     const frag = document.createDocumentFragment();
     const lines = String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n');
@@ -1411,7 +1885,9 @@
           tbody.appendChild(tr);
         });
         table.append(thead, tbody);
-        frag.appendChild(table);
+        const wrap = el('div', 'table-wrap');
+        wrap.appendChild(table);
+        frag.appendChild(wrap);
         continue;
       }
       if (/^\s*```/.test(ln)) {
@@ -1487,21 +1963,50 @@
     box.innerHTML = sanitizeFragmentFn(sheet.content);
     linkifyPathsInDom(box);
   }
+  // A set or appended sheet marks the drawer button with a dot; the first change after page
+  // load also opens the drawer on the Sketch tab (once, never on later updates). The first
+  // render only records the baseline, so reloading the page never counts as a change.
+  let sketchSig = null;
+  let sketchAutoOpened = false;
+  function noteSketchChange(sheets, pageSheets) {
+    const sig = (pageSheets || []).map((p) => p.id + '|' + p.updatedAt).join(',') + sheets.map((sh) => sh.name + ' ' + sh.format + ' ' + sh.content).join('');
+    const prev = sketchSig;
+    sketchSig = sig;
+    if (prev === null || prev === sig || PANE) return;
+    if (drawerOpen && drawerTab === 'sketch') return;
+    if (!sketchAutoOpened && !drawerOpen) { sketchAutoOpened = true; setDrawer(true, 'sketch'); return; }
+    $('drawer-dot').hidden = false;
+    $('sketch-tab-dot').hidden = false;
+  }
+  function deleteSketch(name) {
+    if (!window.confirm("Delete sketch '" + name + "'?")) return;
+    post({ type: 'sketch_delete', sheet: name }).then((r) => {
+      if (r && r.snapshot) applySnapshot(r.snapshot);
+      toast('Sketch deleted.');
+    }).catch((e) => toast('Delete failed: ' + e.message, true));
+  }
   function renderSketch() {
     if (!snap) return;
-    const sheets = Array.isArray(snap.sketches) ? snap.sketches : [];
+    // A cleared sheet (no content) gets no tab: a cleared sheet stays stored but hidden.
+    const sheets = (Array.isArray(snap.sketches) ? snap.sketches : []).filter((sh) => sh && String(sh.content || '').trim());
+    const pageSheets = (Array.isArray(snap.pages) ? snap.pages : []).filter((p) => p.kind === 'sheet');
     const tabsBox = $('sketch-tabs');
     const contentBox = $('sketch-content');
     const copyBtn = $('sketch-copy-btn');
-    if (sheets.length === 0) {
+    if (sheets.length === 0 && pageSheets.length === 0) {
+      dropSketchFrame();
       tabsBox.replaceChildren();
       contentBox.replaceChildren();
+      contentBox.dataset.sig = '';
       $('sketch-empty').hidden = false;
       copyBtn.hidden = true;
+      noteSketchChange(sheets, pageSheets);
       return;
     }
     $('sketch-empty').hidden = true;
-    if (!sheets.some((s) => s.name === activeSketch)) activeSketch = sheets[0].name;
+    if (!sheets.some((s) => s.name === activeSketch) && !pageSheets.some((p) => 'page:' + p.id === activeSketch)) {
+      activeSketch = sheets.length ? sheets[0].name : 'page:' + pageSheets[0].id;
+    }
     tabsBox.replaceChildren();
     sheets.forEach((s) => {
       const b = el('button', 'sketch-tab', s.name);
@@ -1509,10 +2014,46 @@
       b.setAttribute('role', 'tab');
       b.setAttribute('aria-selected', s.name === activeSketch ? 'true' : 'false');
       b.addEventListener('click', () => setActiveSketch(s.name));
+      const x = el('button', 'sketch-tab-x', '×');
+      x.type = 'button';
+      x.title = 'Delete sketch';
+      x.setAttribute('aria-label', 'Delete sketch ' + s.name);
+      x.addEventListener('click', () => deleteSketch(s.name));
+      const wrap = el('span', 'sketch-tab-wrap');
+      wrap.append(b, x);
+      tabsBox.appendChild(wrap);
+    });
+    pageSheets.forEach((p) => {
+      const key = 'page:' + p.id;
+      const b = el('button', 'sketch-tab sketch-tab-page', p.title);
+      b.type = 'button';
+      b.title = p.title;
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', key === activeSketch ? 'true' : 'false');
+      b.addEventListener('click', () => setActiveSketch(key));
       tabsBox.appendChild(b);
     });
-    copyBtn.hidden = false;
-    renderSketchSheet(contentBox, sheets.find((s) => s.name === activeSketch));
+    const activePage = pageSheets.find((p) => 'page:' + p.id === activeSketch);
+    if (activePage) {
+      copyBtn.hidden = true;
+      const sig = 'page|' + activePage.id + '|' + activePage.updatedAt + '|' + (activePage.answeredAt || '');
+      if (!sketchFrame || contentBox.dataset.sig !== sig) {
+        dropSketchFrame();
+        contentBox.replaceChildren();
+        contentBox.dataset.sig = sig;
+        sketchFrame = createPageFrame(activePage.id);
+        contentBox.appendChild(sketchFrame);
+      }
+    } else {
+      if (sketchFrame) { dropSketchFrame(); contentBox.replaceChildren(); contentBox.dataset.sig = ''; }
+      copyBtn.hidden = false;
+      renderSketchSheet(contentBox, sheets.find((s) => s.name === activeSketch));
+    }
+    noteSketchChange(sheets, pageSheets);
+  }
+  let sketchFrame = null;
+  function dropSketchFrame() {
+    if (sketchFrame) { releasePageFrame(sketchFrame); sketchFrame = null; }
   }
   $('sketch-copy-btn').addEventListener('click', () => {
     const sheets = (snap && Array.isArray(snap.sketches)) ? snap.sketches : [];
@@ -1531,6 +2072,7 @@
       lab: s.lab || {},
       sketches: Array.isArray(s.sketches) ? s.sketches : [],
       agents: Array.isArray(s.agents) ? s.agents : [],
+      pages: Array.isArray(s.pages) ? s.pages : [],
       usage: Array.isArray(s.usage) ? s.usage : undefined,
     };
     o.todos.forEach((t) => {
@@ -1561,19 +2103,19 @@
     renderHeader();
     renderFilterChips();
     renderCards();      // cards first so the todo chips can resolve card state
-    renderNeeds();
-    renderTodoSection();
+    renderQueue();
     renderFeed();
     renderLab();
     renderSketch();
     renderAgentsBadge();
     renderUsageMeters();
+    updatePageModal();
     if (selEl && !selEl.isConnected) selEl = null;
   }
 
   // ---------- network ----------
   async function fetchState() {
-    const res = await fetch('/api/state', { headers: { 'X-Canvas-Token': TOKEN }, cache: 'no-store' });
+    const res = await fetch('/api/state', { cache: 'no-store' });
     if (!res.ok) { const e = new Error('HTTP ' + res.status); e.status = res.status; throw e; }
     return res.json();
   }
@@ -1583,16 +2125,7 @@
     backoff = Math.min(backoff * 2, 30000);
     retryTimer = setTimeout(connect, delay);
   }
-  // A stale token (e.g. the PWA's install-time start_url after a pi restart minted a new one)
-  // is permanent until the page is reloaded from a fresh URL; retrying forever would just spin
-  // the "reconnecting" badge on a blank page, so show a one-line message instead.
-  function showTokenExpired() {
-    setConn('reconnecting');
-    const banner = $('token-expired');
-    if (banner) banner.hidden = false;
-    const layout = $('layout');
-    if (layout) layout.hidden = true;
-  }
+  let pageWanted = false;
   async function connect() {
     clearTimeout(retryTimer);
     if (es) { es.close(); es = null; }
@@ -1600,16 +2133,23 @@
     try {
       applySnapshot(await fetchState());
       demo = false;
+      const want = new URLSearchParams(location.search).get('page');
+      if (want && !pageWanted) { pageWanted = true; openPage(want); }
     } catch (err) {
       if (location.hash === '#demo') { enterDemo(); return; }
-      if (err && err.status === 401) { showTokenExpired(); return; }
       setConn('reconnecting');
       scheduleRetry();
       return;
     }
-    es = new EventSource('/api/events?t=' + encodeURIComponent(TOKEN));
+    es = new EventSource('/api/events');
     es.addEventListener('snapshot', (ev) => {
       try { applySnapshot(JSON.parse(ev.data)); } catch (e) { /* ignore malformed frame */ }
+    });
+    es.addEventListener('open_page', (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        if (d && typeof d.id === 'string') openPage(d.id);
+      } catch (e) { /* ignore malformed frame */ }
     });
     es.onopen = () => { setConn('live'); backoff = 1000; };
     es.onerror = () => {
@@ -1631,28 +2171,28 @@
     return {
       rev: 1, serverTime: ago(0), openCount: 3,
       workstreams: [
-        { id: 'ABC-101', title: 'Worker pool token cleanup repro', state: 'running', status: 'Swapping build tag v3 into the lab; waiting on postflight=done.', pr: { repo: 'web', id: '251', reviewer: 'Alex Rivera', url: 'https://git.example.com/web/pull-requests/251' }, updatedAt: ago(3), detail: 'Repro plan:\n- Install **v2** build (pass)\n- Install **v3** build (fail)\n- Compare `worker` token handles\n\nEvidence lives in `C:\\lab-deploy\\evidence`.\n\n```\nGet-Process worker | Select Id,Handles\n```\nSee https://example.com/runbook.', links: [{ label: 'Runbook', url: 'https://example.com/runbook' }, { label: 'Bad link', url: 'javascript:alert(1)' }], buttons: ['Retry', 'Collect logs'] },
-        { id: 'API-7', title: 'Database upgrade script for 7.0', state: 'waiting-review', status: 'PR open, waiting on review.', pr: { repo: 'api', id: '612', reviewer: 'Sam Lee', url: 'https://git.example.com/api/pull-requests/612' }, updatedAt: ago(42), detail: 'One script per release: **Script2100**.\n\nNo edits to shipped migrations.', links: [], buttons: [] },
-        { id: 'XYZ-7', title: 'Auth service hotfix', state: 'waiting-user', status: 'Needs a decision on the rollout proof.', pr: null, updatedAt: ago(125), detail: 'Diff ready. Rollout proof staged.', links: [], buttons: ['Run proof'] },
-        { id: 'WEB-12', title: 'CI link for test migration', state: 'blocked', status: 'Blocked: signing prompt on the build agent.', pr: { repo: 'web', id: '117', reviewer: 'Alex Rivera' }, updatedAt: ago(60 * 26), detail: '', links: [], buttons: [] },
-        { id: 'ABC-102', title: 'Parked draft PR', state: 'landed', status: 'Merged to release/6.9.8.', pr: { repo: 'web', id: '249' }, updatedAt: ago(60 * 24 * 3), detail: 'Landed.', links: [], buttons: [] },
-        { id: 'XYZ-8', title: 'Rotation decision', state: 'done', status: 'No rotation (VPN).', pr: null, updatedAt: ago(60 * 24 * 9), detail: '', links: [], buttons: [] },
+        { id: 'TASK-2498', title: 'APM cmdservice token cleanup repro', state: 'running', status: 'Swapping app tag a3 into the HV lab; waiting on postflight=done.', pr: { repo: 'app', id: '251', reviewer: 'Pat Morgan', url: 'https://bitbucket.org/example/app/pull-requests/251' }, updatedAt: ago(3), detail: 'Repro plan:\n- Install **a2** build (pass)\n- Install **a3** build (fail)\n- Compare `cmdservice` token handles\n\nEvidence lives in `C:\\App-Deploy\\evidence`.\n\n```\nGet-Process cmdservice | Select Id,Handles\n```\nSee https://example.com/runbook.', links: [{ label: 'Runbook', url: 'https://example.com/runbook' }, { label: 'Bad link', url: 'javascript:alert(1)' }], buttons: ['Retry', 'Collect logs'] },
+        { id: 'TASK-4216', title: 'Database upgrade script for 7.0', state: 'waiting-review', status: 'PR open, waiting on Sam.', pr: { repo: 'app', id: '612', reviewer: 'Sam Rivera', url: 'https://bitbucket.org/example/server/pull-requests/612' }, updatedAt: ago(42), detail: 'One script per release: **Script2100**.\n\nNo edits to shipped migrations.', links: [], buttons: [] },
+        { id: 'TASK-85', title: 'License server hotfix', state: 'waiting-user', status: 'Needs a decision on the Node3 proof.', pr: null, updatedAt: ago(125), detail: 'Diff ready. Node3 proof staged.', links: [], buttons: ['Run proof'] },
+        { id: 'build-1085', title: 'CI link for MSTest migration', state: 'blocked', status: 'Blocked: 1Password signing prompt on the build agent.', pr: { repo: 'app', id: '117', reviewer: 'Pat Morgan' }, updatedAt: ago(60 * 26), detail: '', links: [], buttons: [] },
+        { id: 'TASK-2408', title: 'Parked draft PR', state: 'landed', status: 'Merged to release/6.9.8.', pr: { repo: 'app', id: '249' }, updatedAt: ago(60 * 24 * 3), detail: 'Landed.', links: [], buttons: [] },
+        { id: 'TASK-91', title: 'Rotation decision', state: 'done', status: 'No rotation (VPN).', pr: null, updatedAt: ago(60 * 24 * 9), detail: '', links: [], buttons: [] },
       ],
       todos: [
-        { id: 't1', text: 'Pick the rollout proof option for XYZ-7', kind: 'decision', options: ['Run now', 'Wait for Sam', 'Skip'], state: 'open', answer: null, createdAt: ago(130), updatedAt: ago(130), cardIds: ['XYZ-7'] },
-        { id: 't2', text: 'Review Sam\'s comments on the migration PR', kind: 'todo', options: [], state: 'open', answer: null, createdAt: ago(50), updatedAt: ago(50), cardIds: ['API-7'] },
-        { id: 't3', text: 'Open the WEB CI ticket', kind: 'todo', options: [], state: 'open', answer: null, createdAt: ago(300), updatedAt: ago(300), cardIds: ['WEB-12'] },
-        { id: 't4', text: 'Approve the v3 tag swap', kind: 'decision', options: ['Approve', 'Reject'], state: 'answered', answer: 'Approve', createdAt: ago(400), updatedAt: ago(380), cardIds: ['ABC-101'] },
-        { id: 't5', text: 'Write QA steps for ABC-101', kind: 'todo', options: [], state: 'done', answer: null, createdAt: ago(900), updatedAt: ago(700), cardIds: ['ABC-101'] },
+        { id: 't1', text: 'Pick the Node3 proof option for TASK-85', kind: 'decision', options: ['Run now', 'Wait for Alex', 'Skip'], state: 'open', answer: null, createdAt: ago(130), updatedAt: ago(130), cardIds: ['TASK-85'] },
+        { id: 't2', text: 'Review Sam\'s comments on the migration PR', kind: 'todo', options: [], state: 'open', answer: null, createdAt: ago(50), updatedAt: ago(50), cardIds: ['TASK-4216'] },
+        { id: 't3', text: 'Open the build CI ticket', kind: 'todo', options: [], state: 'open', answer: null, createdAt: ago(300), updatedAt: ago(300), cardIds: ['build-1085'] },
+        { id: 't4', text: 'Approve the a3 tag swap', kind: 'decision', options: ['Approve', 'Reject'], state: 'answered', answer: 'Approve', createdAt: ago(400), updatedAt: ago(380), cardIds: ['TASK-2498'] },
+        { id: 't5', text: 'Write QA steps for TASK-2498', kind: 'todo', options: [], state: 'done', answer: null, createdAt: ago(900), updatedAt: ago(700), cardIds: ['TASK-2498'] },
       ],
       feed: [
-        { t: ago(600), ticket: 'XYZ-8', text: 'Marked done.' },
-        { t: ago(130), ticket: 'XYZ-7', text: 'Waiting on you: decision on the rollout proof.' },
-        { t: ago(42), ticket: 'API-7', text: 'PR 612 opened.' },
+        { t: ago(600), ticket: 'TASK-91', text: 'Marked done.' },
+        { t: ago(130), ticket: 'TASK-85', text: 'Waiting for the user: decision on the Node3 proof.' },
+        { t: ago(42), ticket: 'TASK-4216', text: 'PR 612 opened.' },
         { t: ago(10), ticket: null, text: 'Canvas server restarted.' },
-        { t: ago(3), ticket: 'ABC-101', text: 'v3 build installed on test-vm-01.' },
+        { t: ago(3), ticket: 'TASK-2498', text: 'a3 build installed in lab-vm.' },
       ],
-      lab: { owner: 'You', baseline: 'Baseline v6', notes: 'test-vm-01 on the lab switch.\nClock skew is expected.', updatedAt: ago(15) },
+      lab: { owner: 'You', baseline: 'Baseline v6', notes: 'lab-vm on LabNAT.\nClock skew is expected.', updatedAt: ago(15) },
     };
   }
 
@@ -1671,6 +2211,7 @@
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if (ev.key === 'Escape') {
       if (!$('help').hidden) { toggleHelp(false); return; }
+      if (drawerOpen) { setDrawer(false); if (isTyping(ev.target)) ev.target.blur(); return; }
       if (f.q || f.states.size) clearFilters();
       if (isTyping(ev.target)) ev.target.blur();
       return;
@@ -1681,6 +2222,7 @@
       case 'j': move(1); break;
       case 'k': move(-1); break;
       case '?': toggleHelp(); break;
+      case 'b': setDrawer(!drawerOpen); break;
       case 'Enter':
       case ' ': {
         const inter = ev.target && ev.target.closest && ev.target.closest('button, a, input, summary');
@@ -1698,7 +2240,12 @@
   $('clear-filter').addEventListener('click', clearFilters);
   $('help-btn').addEventListener('click', () => toggleHelp());
   $('help').addEventListener('click', (ev) => { if (ev.target === $('help')) toggleHelp(false); });
-  $('done-toggle').addEventListener('click', () => { doneCollapsed = !doneCollapsed; if (snap) renderTodoSection(); });
+  $('done-toggle').addEventListener('click', () => { doneCollapsed = !doneCollapsed; if (snap) renderQueue(); });
+  $('watch-toggle').addEventListener('click', () => {
+    watchOpen = !watchOpen;
+    saveFlag(LS_WATCH_OPEN, watchOpen);
+    if (snap) renderQueue();
+  });
   $('group-toggle').addEventListener('click', () => {
     groupMode = !groupMode;
     try { localStorage.setItem('canvas.group', groupMode ? 'state' : 'flat'); } catch (e) { /* storage may be blocked */ }
@@ -1706,7 +2253,7 @@
   });
   $('needs-pill').addEventListener('click', (ev) => {
     ev.preventDefault();
-    scrollTo($('needs'));
+    scrollTo($('queue'));
   });
 
   // ---------- chat drawer ----------
@@ -1811,185 +2358,45 @@
   applyChatLayout();
   if (chatMode !== 'closed') ensureChatMounted();
 
-  // ---------- panel reorder (drag on the panel head, or the ⋮ Move menu) ----------
-  // Order is a flat list of panel ids; CSS applies it as .ord-N (order) on each panel and lets
-  // the responsive grid (grid-auto-flow: dense) place them, so column count stays driven by
-  // the existing breakpoints while position within them is the user's choice.
-  const PANEL_IDS = ['needs', 'todos', 'workstreams', 'activity', 'lab', 'sketch'];
-  const PANEL_ORDER_KEY = 'workhub.panelOrder';
-  const ORD_CLASSES = ['ord-1', 'ord-2', 'ord-3', 'ord-4', 'ord-5', 'ord-6'];
-  function loadPanelOrder() {
-    let order = PANEL_IDS.slice();
-    try {
-      const raw = JSON.parse(localStorage.getItem(PANEL_ORDER_KEY) || 'null');
-      if (Array.isArray(raw)) {
-        const valid = raw.filter((id) => PANEL_IDS.indexOf(id) !== -1);
-        const missing = PANEL_IDS.filter((id) => valid.indexOf(id) === -1);
-        if (valid.length) order = valid.concat(missing);
-      }
-    } catch (e) { /* storage may be blocked or the saved value malformed */ }
-    return order;
+  // ---------- board drawer (Sketch | Activity | Lab) ----------
+  // Slides in from the right over the content. Only transform/opacity animate (see .drawer in
+  // app.css). Esc or the "b" key closes it; the header "Board" button toggles it.
+  const DRAWER_TABS = ['sketch', 'activity', 'lab'];
+  const LS_DRAWER_TAB = 'workhub.drawer.tab';
+  let drawerOpen = false;
+  let drawerTab = 'sketch';
+  try {
+    const saved = localStorage.getItem(LS_DRAWER_TAB);
+    if (DRAWER_TABS.indexOf(saved) !== -1) drawerTab = saved;
+  } catch (e) { /* storage may be blocked */ }
+  // The drawer starts below the sticky header, whose height changes as its chips wrap.
+  function syncBarHeight() {
+    document.documentElement.style.setProperty('--bar-h', $('topbar').offsetHeight + 'px');
   }
-  let panelOrder = loadPanelOrder();
-  function applyPanelOrder() {
-    panelOrder.forEach((id, i) => {
-      const panel = $(id);
-      if (!panel) return;
-      ORD_CLASSES.forEach((c) => panel.classList.remove(c));
-      if (ORD_CLASSES[i]) panel.classList.add(ORD_CLASSES[i]);
-    });
-    // With the default order the CSS pins Workstreams and Sketch to their classic tall slots
-    // (Sketch gets the full column at 3+ columns); any custom order falls back to plain spans.
-    const isDefault = panelOrder.length === PANEL_IDS.length && panelOrder.every((id, i) => id === PANEL_IDS[i]);
-    const main = document.querySelector('.main');
-    if (main) main.classList.toggle('default-order', isDefault);
+  window.addEventListener('resize', () => { if (drawerOpen) syncBarHeight(); });
+  function applyDrawer() {
+    if (drawerOpen) syncBarHeight();
+    toggleCls($('drawer'), 'open', drawerOpen);
+    setAttr($('drawer-btn'), 'aria-pressed', drawerOpen ? 'true' : 'false');
+    document.querySelectorAll('.drawer-tab').forEach((b) => setAttr(b, 'aria-selected', b.dataset.tab === drawerTab ? 'true' : 'false'));
+    DRAWER_TABS.forEach((id) => toggleCls($(id), 'on', id === drawerTab));
+    if (drawerOpen && drawerTab === 'sketch') { $('drawer-dot').hidden = true; $('sketch-tab-dot').hidden = true; }
   }
-  function setPanelOrder(next) {
-    panelOrder = next;
-    applyPanelOrder();
-    try { localStorage.setItem(PANEL_ORDER_KEY, JSON.stringify(panelOrder)); } catch (e) { /* storage may be blocked */ }
+  function setDrawer(open, tab) {
+    if (tab && DRAWER_TABS.indexOf(tab) !== -1) {
+      drawerTab = tab;
+      try { localStorage.setItem(LS_DRAWER_TAB, tab); } catch (e) { /* storage may be blocked */ }
+    }
+    drawerOpen = !!open;
+    applyDrawer();
   }
-  function resetPanelOrder() {
-    // Clear, do not re-save: a stored copy of today's default would pin the layout even if the
-    // default order changes in a later version.
-    try { localStorage.removeItem(PANEL_ORDER_KEY); } catch (e) { /* storage may be blocked */ }
-    panelOrder = PANEL_IDS.slice();
-    applyPanelOrder();
-  }
-  // The Move menu has no notion of grid geometry, so left/up and right/down both just mean
-  // "swap with the previous/next id in the order list"; that is enough to reach any position.
-  function movePanel(id, dir) {
-    const idx = panelOrder.indexOf(id);
-    if (idx === -1) return;
-    const swapWith = (dir === 'left' || dir === 'up') ? idx - 1 : idx + 1;
-    if (swapWith < 0 || swapWith >= panelOrder.length) return;
-    const next = panelOrder.slice();
-    const tmp = next[idx]; next[idx] = next[swapWith]; next[swapWith] = tmp;
-    setPanelOrder(next);
-  }
-  applyPanelOrder();
-
-  if (!PANE) {
-    function closeAllMoveMenus() {
-      document.querySelectorAll('.move-menu').forEach((m) => { m.hidden = true; });
-      document.querySelectorAll('.move-btn[aria-expanded="true"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
-    }
-    function buildMoveMenu(id) {
-      const menu = el('div', 'move-menu');
-      menu.hidden = true;
-      menu.setAttribute('role', 'menu');
-      const addItem = (label, fn) => {
-        const b = el('button', null, label);
-        b.type = 'button';
-        b.setAttribute('role', 'menuitem');
-        b.addEventListener('click', (ev) => { ev.stopPropagation(); closeAllMoveMenus(); fn(); });
-        menu.appendChild(b);
-      };
-      addItem('Move left', () => movePanel(id, 'left'));
-      addItem('Move right', () => movePanel(id, 'right'));
-      addItem('Move up', () => movePanel(id, 'up'));
-      addItem('Move down', () => movePanel(id, 'down'));
-      menu.appendChild(document.createElement('hr'));
-      addItem('Reset layout', resetPanelOrder);
-      return menu;
-    }
-    document.addEventListener('click', (ev) => { if (!ev.target.closest('.panel-move')) closeAllMoveMenus(); });
-    document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') closeAllMoveMenus(); });
-
-    let draggingId = null;
-    let dropTargetPanel = null;
-    function setDropIndicator(panel, edge) {
-      if (dropTargetPanel && dropTargetPanel !== panel) delete dropTargetPanel.dataset.dropEdge;
-      dropTargetPanel = panel;
-      panel.dataset.dropEdge = edge;
-    }
-    function clearDropIndicator() {
-      if (dropTargetPanel) delete dropTargetPanel.dataset.dropEdge;
-      dropTargetPanel = null;
-    }
-    function reorderByDrop(dragId, targetId, before) {
-      const next = panelOrder.filter((x) => x !== dragId);
-      let idx = next.indexOf(targetId);
-      if (idx === -1) idx = next.length;
-      if (!before) idx += 1;
-      next.splice(idx, 0, dragId);
-      setPanelOrder(next);
-    }
-    const main = $('main');
-    function mainColumnCount() {
-      const cols = getComputedStyle(main).gridTemplateColumns.split(' ').filter(Boolean);
-      return cols.length || 1;
-    }
-
-    PANEL_IDS.forEach((id) => {
-      const panel = $(id);
-      const head = panel && panel.querySelector('.panel-head');
-      if (!head) return;
-      const wrap = el('div', 'panel-move');
-      const moveBtn = el('button', 'ghost-btn move-btn', '\u22ee');
-      moveBtn.type = 'button';
-      moveBtn.title = 'Move panel';
-      moveBtn.setAttribute('aria-haspopup', 'true');
-      moveBtn.setAttribute('aria-expanded', 'false');
-      const menu = buildMoveMenu(id);
-      moveBtn.addEventListener('click', (ev) => {
-        ev.stopPropagation();
-        const willOpen = menu.hidden;
-        closeAllMoveMenus();
-        menu.hidden = !willOpen;
-        moveBtn.setAttribute('aria-expanded', String(willOpen));
-      });
-      wrap.appendChild(moveBtn);
-      wrap.appendChild(menu);
-      head.appendChild(wrap);
-
-      // Drag handle: the whole head, except its buttons (Pop out, Move, etc.) which must keep
-      // taking plain clicks instead of starting a drag.
-      head.draggable = true;
-      head.addEventListener('dragstart', (ev) => {
-        if (ev.target.closest('button, input, a')) { ev.preventDefault(); return; }
-        draggingId = id;
-        ev.dataTransfer.effectAllowed = 'move';
-        try { ev.dataTransfer.setData('text/plain', id); } catch (e) { /* Firefox requires a successful setData to permit the drag */ }
-        head.classList.add('dragging');
-      });
-      head.addEventListener('dragend', () => {
-        head.classList.remove('dragging');
-        draggingId = null;
-        clearDropIndicator();
-      });
-    });
-
-    main.addEventListener('dragover', (ev) => {
-      if (!draggingId) return;
-      const panel = ev.target.closest('.panel');
-      if (!panel || panel.id === draggingId) { clearDropIndicator(); return; }
-      ev.preventDefault();
-      ev.dataTransfer.dropEffect = 'move';
-      const rect = panel.getBoundingClientRect();
-      const horizontal = mainColumnCount() > 1;
-      const edge = horizontal
-        ? ((ev.clientX - rect.left) < rect.width / 2 ? 'left' : 'right')
-        : ((ev.clientY - rect.top) < rect.height / 2 ? 'top' : 'bottom');
-      setDropIndicator(panel, edge);
-    });
-    main.addEventListener('dragleave', (ev) => {
-      const panel = ev.target.closest('.panel');
-      if (panel && panel === dropTargetPanel && !panel.contains(ev.relatedTarget)) clearDropIndicator();
-    });
-    main.addEventListener('drop', (ev) => {
-      if (!draggingId) return;
-      const panel = ev.target.closest('.panel');
-      const edge = panel && panel.dataset.dropEdge;
-      clearDropIndicator();
-      if (!panel || panel.id === draggingId) return;
-      ev.preventDefault();
-      reorderByDrop(draggingId, panel.id, edge === 'left' || edge === 'top');
-    });
-  }
+  $('drawer-btn').addEventListener('click', () => setDrawer(!drawerOpen));
+  $('drawer-close-btn').addEventListener('click', () => setDrawer(false));
+  document.querySelectorAll('.drawer-tab').forEach((b) => b.addEventListener('click', () => setDrawer(true, b.dataset.tab)));
+  applyDrawer();
 
   // ---------- pop-out (part 2): BroadcastChannel (localStorage fallback), heartbeat, pane mode ----------
-  const POPOUT_PANES = ['needs', 'todos', 'workstreams', 'activity', 'lab', 'sketch'];
+  const POPOUT_PANES = ['queue', 'workstreams', 'activity', 'lab', 'sketch'];
   const POPOUT_STORAGE_KEY = 'workhub.popout.msg';
   const POPOUT_LAST_PREFIX = 'workhub.popout.last.';
   const POPOUT_STALE_MS = 7000;
@@ -2041,7 +2448,7 @@
 
   function openPopout(id) {
     if (PANE) return; // a popped-out window never opens another pop-out
-    const url = location.origin + '/?pane=' + encodeURIComponent(id) + '&t=' + encodeURIComponent(TOKEN);
+    const url = location.origin + '/?pane=' + encodeURIComponent(id);
     const w = window.open(url, 'workhub-pane-' + id, 'width=560,height=760');
     if (!w) { toast('Pop-out blocked by the browser.', true); return; }
     popoutHandles.set(id, w);
@@ -2060,21 +2467,51 @@
     ev.preventDefault();
     fetch('/api/open', {
       method: 'POST',
-      headers: { 'X-Canvas-Token': TOKEN, 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url: url.href }),
     }).then((r) => { if (!r.ok) window.open(url.href, '_blank', 'noopener'); })
       .catch(() => window.open(url.href, '_blank', 'noopener'));
   }, true);
-  // Local file/folder paths linkified above (card status/detail, to-do text, feed, sketch):
-  // open them on this PC via the server, which never executes the target.
+  // A chat message's /?page=<id> link (ui/markdown.js) opens the page here instead of reloading.
   document.addEventListener('click', (ev) => {
+    if (ev.defaultPrevented || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+    const a = ev.target instanceof Element ? ev.target.closest('a.hub-page-link') : null;
+    if (!a || !a.dataset.page) return;
+    ev.preventDefault();
+    openPage(a.dataset.page);
+  }, true);
+  // Local file/folder paths linkified above (card status/detail, to-do text, feed, sketch) and in
+  // the chat drawer: a file is downloaded through the chat host (GET /api/file), so it reaches
+  // whichever browser clicked it; a folder, or a file outside the shareable roots, still opens on
+  // the host's own machine via the server, which never executes the target.
+  async function downloadViaHost(p) {
+    if (!HOST_BASE || !HOST_TOKEN) return false;
+    const q = HOST_BASE + '/api/file?path=' + encodeURIComponent(p);
+    let info;
+    try {
+      const r = await fetch(q + '&check=1', { headers: { 'X-Canvas-Host-Token': HOST_TOKEN } });
+      info = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        if (/not shareable/.test(info.error || '')) return false;
+        toast("can't download: " + (info.error || 'HTTP ' + r.status), true);
+        return true;
+      }
+    } catch (e) { return false; }
+    if (info.isDirectory) return false;
+    // A navigation, not a scripted <a download> click: Firefox drops the latter once the click's
+    // activation has passed the await above. The attachment header keeps this page in place.
+    window.location.assign(q + '&t=' + encodeURIComponent(HOST_TOKEN));
+    return true;
+  }
+  document.addEventListener('click', async (ev) => {
     if (ev.defaultPrevented || ev.button !== 0) return;
     const a = ev.target instanceof Element ? ev.target.closest('a.local-path') : null;
     if (!a) return;
     ev.preventDefault();
+    if (await downloadViaHost(a.dataset.path)) return;
     fetch('/api/open', {
       method: 'POST',
-      headers: { 'X-Canvas-Token': TOKEN, 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path: a.dataset.path }),
     }).then(async (r) => {
       if (r.ok) return;
@@ -2089,7 +2526,7 @@
       try {
         const res = await fetch('/api/popout', {
           method: 'POST',
-          headers: { 'X-Canvas-Token': TOKEN, 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ pane: id }),
         });
         if (res.ok) return;
@@ -2109,12 +2546,12 @@
     try {
       const res = await fetch('/api/popout', {
         method: 'POST',
-        headers: { 'X-Canvas-Token': TOKEN, 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pane }),
       });
       if (res.ok) return;
     } catch (e) { /* network error: fall back to a normal tab */ }
-    const url = location.origin + '/?pane=' + encodeURIComponent(pane) + '&t=' + encodeURIComponent(TOKEN);
+    const url = location.origin + '/?pane=' + encodeURIComponent(pane);
     const w = window.open(url, 'workhub-pane-' + pane, 'width=720,height=760');
     if (!w) { toast('Pop-out blocked by the browser.', true); return; }
     popoutHandles.set(pane, w);
@@ -2229,7 +2666,8 @@
   // at low alpha. Max 15fps (frame-time gate below), capped devicePixelRatio, paused when the tab
   // is hidden (kept running on blur — the point is to look alive while the user glances at another
   // window). When enabled, body[data-bg=canvas] (app.css) drops panel/header backdrop-filter for a
-  // solid tint so the moving canvas never forces a re-blur. Toggle lives in the settings popover, localStorage
+  // solid tint so the moving canvas never forces a re-blur; that was the whole point of the
+  // 2026-11-04 perf fix this skips around. Toggle lives in the settings popover, localStorage
   // 'workhub.bgAnim', default on. ----------
   const initBgCanvas = (function () {
     const canvas = $('bg-canvas');
@@ -2241,9 +2679,24 @@
     // 8fps via setTimeout (particles drift a few px/s, so 8fps reads as smooth), not a 60Hz rAF loop that skips frames: each skipped rAF still woke
     // the main thread. The grid is drawn once per resize into its own buffer and blitted.
     const FRAME_MS = 1000 / 8;
+    // rain streaks move hundreds of px/s, so 8fps would read as stuttering jumps; rain alone runs the same loop at 20fps
+    const RAIN_FRAME_MS = 1000 / 20;
     const COLORS = ['255, 95, 210', '157, 107, 255', '87, 184, 255'];
-    let w = 0, h = 0, particles = [], rafId = 0, running = false, lastFrame = 0, resizeTimer = 0, gridBuf = null;
-    function makeParticle() {
+    // Zen swaps the drifting dust for a few slow cherry blossom petals falling with a gentle sway,
+    // and frost swaps it for a few slow, sparse snowflakes falling with a slight sideways sway;
+    // same loop, same perf budget, just a different makeParticle/draw pair chosen by theme.
+    const PETAL_COLORS = ['217, 138, 160', '232, 176, 191', '201, 118, 144'];
+    const SNOW_COLOR = '255, 255, 255';
+    // autumn swaps the drifting dust for falling leaves: small maple/oak/oval shapes that tumble
+    // (rotate) and sway side to side as they fall; same loop, same perf budget.
+    const LEAF_COLORS = ['184, 69, 47', '217, 119, 43', '214, 168, 58', '110, 74, 46'];
+    // rain: thin slanted streaks (~8deg wind), batched into one stroked path per pass (far and near
+    // as two paths), plus a few tiny splash ripples at the bottom edge (max 6 alive).
+    const RAIN_SLANT = Math.tan(8 * Math.PI / 180);
+    const MAX_RIPPLES = 6;
+    let ripples = [];
+    let w = 0, h = 0, particles = [], rafId = 0, running = false, lastFrame = 0, resizeTimer = 0, gridBuf = null, theme = currentTheme();
+    function makeDust() {
       return {
         x: Math.random() * w, y: Math.random() * h,
         vx: (Math.random() - 0.5) * 6, vy: (Math.random() - 0.5) * 6,
@@ -2251,18 +2704,119 @@
         c: COLORS[(Math.random() * COLORS.length) | 0],
       };
     }
+    function makePetal(seed) {
+      return {
+        x: Math.random() * w, y: seed ? Math.random() * h : -10 - Math.random() * h * 0.4,
+        vy: 6 + Math.random() * 8, swayAmp: 10 + Math.random() * 18, swayFreq: 0.3 + Math.random() * 0.4, swayPhase: Math.random() * Math.PI * 2,
+        rot: Math.random() * Math.PI * 2, rotSpeed: (Math.random() - 0.5) * 0.6,
+        r: 3 + Math.random() * 2.5, a: 0.3 + Math.random() * 0.3,
+        c: PETAL_COLORS[(Math.random() * PETAL_COLORS.length) | 0],
+      };
+    }
+    function makeSnow(seed) {
+      // ~20% are "near" flakes: bigger, softer (radial-gradient fill instead of a flat circle)
+      // and faster, for a tiny parallax read. Same loop, same per-frame cost either way.
+      const near = Math.random() < 0.2;
+      return {
+        x: Math.random() * w, y: seed ? Math.random() * h : -10 - Math.random() * h * 0.4,
+        vy: near ? 14 + Math.random() * 12 : 8 + Math.random() * 10,
+        swayAmp: 6 + Math.random() * 10, swayFreq: 0.15 + Math.random() * 0.2, swayPhase: Math.random() * Math.PI * 2,
+        r: near ? 3 + Math.random() * 2.5 : 1.5 + Math.random() * 2,
+        a: near ? 0.18 + Math.random() * 0.18 : 0.25 + Math.random() * 0.25,
+        soft: near,
+      };
+    }
+    function makeLeaf(seed) {
+      // ~25% are "near" leaves: bigger and faster, for a tiny parallax read. Same loop, same
+      // per-frame cost either way.
+      const near = Math.random() < 0.25;
+      return {
+        x: Math.random() * w, y: seed ? Math.random() * h : -10 - Math.random() * h * 0.4,
+        vy: near ? 16 + Math.random() * 14 : 9 + Math.random() * 10,
+        swayAmp: 14 + Math.random() * 16, swayFreq: 0.2 + Math.random() * 0.25, swayPhase: Math.random() * Math.PI * 2,
+        rot: Math.random() * Math.PI * 2, rotSpeed: (Math.random() - 0.5) * 1.4,
+        r: near ? 6 + Math.random() * 3 : 3.5 + Math.random() * 3,
+        a: near ? 0.55 + Math.random() * 0.25 : 0.35 + Math.random() * 0.3,
+        shape: (Math.random() * 3) | 0,
+        c: LEAF_COLORS[(Math.random() * LEAF_COLORS.length) | 0],
+      };
+    }
+    function makeDrop(seed) {
+      // ~12% are "near" drops: longer, brighter and faster, for a tiny parallax read
+      const near = Math.random() < 0.12;
+      return {
+        x: Math.random() * (w + 60) - 10, y: seed ? Math.random() * h : -30 - Math.random() * h * 0.3,
+        vy: near ? 900 + Math.random() * 300 : 520 + Math.random() * 280,
+        len: near ? 20 + Math.random() * 8 : 10 + Math.random() * 12,
+        near,
+      };
+    }
+    function drawRain(dtSec) {
+      for (let pass = 0; pass < 2; pass++) {
+        const near = pass === 1;
+        ctx.lineWidth = near ? 1.4 : 1;
+        ctx.strokeStyle = near ? 'rgba(225, 236, 245, 0.6)' : 'rgba(220, 232, 242, 0.4)';
+        ctx.beginPath();
+        for (const p of particles) {
+          if (p.near !== near) continue;
+          ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x + p.len * RAIN_SLANT, p.y + p.len);
+        }
+        ctx.stroke();
+      }
+      for (const p of particles) {
+        p.y += p.vy * dtSec; p.x += p.vy * RAIN_SLANT * dtSec;
+        if (p.y > h) {
+          if (p.near && ripples.length < MAX_RIPPLES) ripples.push({ x: p.x, t: 0 });
+          Object.assign(p, makeDrop(false));
+        }
+      }
+      if (ripples.length) {
+        ctx.lineWidth = 1;
+        for (const rp of ripples) {
+          rp.t += dtSec;
+          const k = Math.min(rp.t / 0.5, 1);
+          ctx.strokeStyle = 'rgba(220, 232, 242, ' + (0.5 * (1 - k)).toFixed(3) + ')';
+          ctx.beginPath();
+          ctx.ellipse(rp.x, h - 2, 2 + 10 * k, 1 + 3 * k, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ripples = ripples.filter((rp) => rp.t < 0.5);
+      }
+    }
+    function makeParticle(seed) { return theme === 'zen' ? makePetal(seed) : theme === 'frost' ? makeSnow(seed) : theme === 'autumn' ? makeLeaf(seed) : theme === 'rain' ? makeDrop(seed) : makeDust(); }
     function resize() {
+      theme = currentTheme();
       const dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
       w = window.innerWidth; h = window.innerHeight;
       canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const count = Math.round((w * h) / 26000);
-      particles = Array.from({ length: Math.max(18, Math.min(70, count)) }, makeParticle);
-      gridBuf = document.createElement('canvas');
-      gridBuf.width = canvas.width; gridBuf.height = canvas.height;
-      const g = gridBuf.getContext('2d');
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      drawGrid(g);
+      if (theme === 'zen') {
+        const count = Math.round((w * h) / 90000);
+        particles = Array.from({ length: Math.max(6, Math.min(22, count)) }, () => makePetal(true));
+        gridBuf = null;
+      } else if (theme === 'frost') {
+        const count = Math.round((w * h) / 110000);
+        particles = Array.from({ length: Math.max(25, Math.min(40, count)) }, () => makeSnow(true));
+        gridBuf = null;
+      } else if (theme === 'autumn') {
+        const count = Math.round((w * h) / 95000);
+        particles = Array.from({ length: Math.max(18, Math.min(30, count)) }, () => makeLeaf(true));
+        gridBuf = null;
+      } else if (theme === 'rain') {
+        const count = Math.round((w * h) / 18000);
+        particles = Array.from({ length: Math.max(60, Math.min(110, count)) }, () => makeDrop(true));
+        ripples = [];
+        gridBuf = null;
+      } else {
+        const count = Math.round((w * h) / 26000);
+        particles = Array.from({ length: Math.max(18, Math.min(70, count)) }, makeDust);
+        gridBuf = document.createElement('canvas');
+        gridBuf.width = canvas.width; gridBuf.height = canvas.height;
+        const g = gridBuf.getContext('2d');
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        drawGrid(g);
+      }
     }
     function drawGrid(g) {
       const step = 64;
@@ -2273,9 +2827,71 @@
       for (let y = 0; y <= h; y += step) { g.moveTo(0, y + 0.5); g.lineTo(w, y + 0.5); }
       g.stroke();
     }
+    function drawDust(p, dtSec) {
+      ctx.beginPath();
+      ctx.fillStyle = 'rgba(' + p.c + ', ' + p.a + ')';
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+      p.x += p.vx * dtSec; p.y += p.vy * dtSec;
+      if (p.x < -10) p.x = w + 10; else if (p.x > w + 10) p.x = -10;
+      if (p.y < -10) p.y = h + 10; else if (p.y > h + 10) p.y = -10;
+    }
+    function drawSnow(p, dtSec, ts) {
+      const sway = Math.sin(ts / 1000 * p.swayFreq + p.swayPhase) * p.swayAmp;
+      const x = p.x + sway, y = p.y;
+      if (p.soft) {
+        const g = ctx.createRadialGradient(x, y, 0, x, y, p.r);
+        g.addColorStop(0, 'rgba(' + SNOW_COLOR + ', ' + p.a + ')');
+        g.addColorStop(1, 'rgba(' + SNOW_COLOR + ', 0)');
+        ctx.fillStyle = g;
+      } else {
+        ctx.fillStyle = 'rgba(' + SNOW_COLOR + ', ' + p.a + ')';
+      }
+      ctx.beginPath();
+      ctx.arc(x, y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+      p.y += p.vy * dtSec;
+      if (p.y > h + 10) Object.assign(p, makeSnow(false));
+    }
+    function drawLeaf(p, dtSec, ts) {
+      const sway = Math.sin(ts / 1000 * p.swayFreq + p.swayPhase) * p.swayAmp;
+      ctx.save();
+      ctx.translate(p.x + sway, p.y);
+      ctx.rotate(p.rot);
+      ctx.fillStyle = 'rgba(' + p.c + ', ' + p.a + ')';
+      ctx.beginPath();
+      if (p.shape === 0) {
+        // maple-ish: a lobed diamond via quadratic curves, cheaper than a multi-point path
+        ctx.moveTo(0, -p.r);
+        ctx.quadraticCurveTo(p.r * 0.9, -p.r * 0.3, p.r * 0.7, p.r * 0.5);
+        ctx.quadraticCurveTo(0, p.r * 0.2, -p.r * 0.7, p.r * 0.5);
+        ctx.quadraticCurveTo(-p.r * 0.9, -p.r * 0.3, 0, -p.r);
+      } else {
+        ctx.ellipse(0, 0, p.r, p.r * (p.shape === 1 ? 0.65 : 0.5), 0, 0, Math.PI * 2);
+      }
+      ctx.fill();
+      ctx.restore();
+      p.y += p.vy * dtSec;
+      p.rot += p.rotSpeed * dtSec;
+      if (p.y > h + 10) Object.assign(p, makeLeaf(false));
+    }
+    function drawPetal(p, dtSec, ts) {
+      const sway = Math.sin(ts / 1000 * p.swayFreq + p.swayPhase) * p.swayAmp;
+      ctx.save();
+      ctx.translate(p.x + sway, p.y);
+      ctx.rotate(p.rot);
+      ctx.fillStyle = 'rgba(' + p.c + ', ' + p.a + ')';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, p.r, p.r * 0.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      p.y += p.vy * dtSec;
+      p.rot += p.rotSpeed * dtSec;
+      if (p.y > h + 10) Object.assign(p, makePetal(false));
+    }
     function draw() {
       if (!running) return;
-      rafId = setTimeout(() => requestAnimationFrame(draw), FRAME_MS);
+      rafId = setTimeout(() => requestAnimationFrame(draw), theme === 'rain' ? RAIN_FRAME_MS : FRAME_MS);
       const ts = performance.now();
       const dtSec = lastFrame ? Math.min((ts - lastFrame) / 1000, 0.25) : 1 / 15;
       lastFrame = ts;
@@ -2284,14 +2900,9 @@
       if (gridBuf) ctx.drawImage(gridBuf, 0, 0);
       const dpr = canvas.width / (w || 1);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (theme === 'rain') { drawRain(dtSec); return; }
       for (const p of particles) {
-        ctx.beginPath();
-        ctx.fillStyle = 'rgba(' + p.c + ', ' + p.a + ')';
-        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-        ctx.fill();
-        p.x += p.vx * dtSec; p.y += p.vy * dtSec;
-        if (p.x < -10) p.x = w + 10; else if (p.x > w + 10) p.x = -10;
-        if (p.y < -10) p.y = h + 10; else if (p.y > h + 10) p.y = -10;
+        if (theme === 'zen') drawPetal(p, dtSec, ts); else if (theme === 'frost') drawSnow(p, dtSec, ts); else if (theme === 'autumn') drawLeaf(p, dtSec, ts); else drawDust(p, dtSec);
       }
     }
     function start() { if (running) return; running = true; lastFrame = 0; requestAnimationFrame(draw); }
@@ -2314,10 +2925,14 @@
     document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); else if (wantAnim()) start(); });
     if (reducedMq.addEventListener) reducedMq.addEventListener('change', apply);
     apply();
-    return function setEnabled(on) {
+    const setEnabled = function setEnabled(on) {
       try { localStorage.setItem('workhub.bgAnim', on ? 'on' : 'off'); } catch (e) { /* storage may be blocked */ }
       apply();
     };
+    // Called by the theme picker so switching neon<->zen swaps the dust for petals (or back)
+    // immediately, without waiting on a resize event.
+    setEnabled.setTheme = function setTheme() { if (w && h) resize(); };
+    return setEnabled;
   })();
 
   buildFilterChips();
@@ -2327,9 +2942,21 @@
   (function settingsPopover() {
     const btn = $('settings-btn'), pop = $('settings-pop');
     if (!btn || PANE) return;
-    const modelSel = $('set-model'), thinkSel = $('set-thinking'), defText = $('set-default-text'), defBtn = $('set-default-btn'), note = $('settings-note'), bgAnim = $('set-bg-anim');
+    const modelSel = $('set-model'), thinkSel = $('set-thinking'), defText = $('set-default-text'), defBtn = $('set-default-btn'), note = $('settings-note'), bgAnim = $('set-bg-anim'), themeSel = $('set-theme');
     try { bgAnim.checked = localStorage.getItem('workhub.bgAnim') !== 'off'; } catch (e) { bgAnim.checked = true; }
     bgAnim.addEventListener('change', () => initBgCanvas(bgAnim.checked));
+    themeSel.value = document.documentElement.classList.contains('washi') ? 'washi' : currentTheme();
+    themeSel.addEventListener('change', () => {
+      // washi is zen with painted assets: same data-theme, plus the washi class
+      if (themeSel.value === 'zen' || themeSel.value === 'washi') document.documentElement.setAttribute('data-theme', 'zen');
+      else if (themeSel.value === 'frost') document.documentElement.setAttribute('data-theme', 'frost');
+      else if (themeSel.value === 'autumn') document.documentElement.setAttribute('data-theme', 'autumn');
+      else if (themeSel.value === 'rain') document.documentElement.setAttribute('data-theme', 'rain');
+      else document.documentElement.removeAttribute('data-theme');
+      document.documentElement.classList.toggle('washi', themeSel.value === 'washi');
+      try { localStorage.setItem('workhub.theme', themeSel.value); } catch (e) { /* storage may be blocked */ }
+      initBgCanvas.setTheme();
+    });
     const SEP = '';
     let opts = null;
     async function hostApi(method, body) {

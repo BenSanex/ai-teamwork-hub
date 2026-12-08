@@ -5,7 +5,7 @@ import * as http from "node:http";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { EventBus } from "./bus.ts";
-import { openLocalPath } from "./open-local.ts";
+import { openLocalPath, resolveDownload } from "./open-local.ts";
 import { HOST_DIR } from "./paths.ts";
 import type { SessionHost } from "./session-host.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -81,13 +81,13 @@ const CSP =
 	"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-// The canvas page is the only cross-origin caller of this API (its chat drawer talks to
-// this host directly). The pop-out chat window is served BY this host, so it is same-origin
-// and needs no CORS entry. env.ts sets CANVAS_ORIGIN_PORT to the workhub canvas port.
+// Run standalone, the canvas page is the only cross-origin caller of this API (its chat drawer
+// talks to this host directly). The pop-out chat window is served BY this host, so it is
+// same-origin and needs no CORS entry. Under the supervisor both pages come through its public
+// port, which proxies this host at /chat and presents every request as same-origin, so no CORS
+// entry is needed for it. env.ts sets CANVAS_ORIGIN_PORT to the workhub canvas port.
 const CANVAS_ORIGIN_PORT = process.env.CANVAS_ORIGIN_PORT ?? "7789";
-// Under the supervisor the canvas page is served from its public port (WORKHUB_PUBLIC_PORT).
-const CORS_PORTS = [CANVAS_ORIGIN_PORT, process.env.WORKHUB_PUBLIC_PORT].filter((p): p is string => !!p);
-const CORS_ORIGINS = new Set(CORS_PORTS.flatMap((p) => [`http://127.0.0.1:${p}`, `http://localhost:${p}`]));
+const CORS_ORIGINS = new Set([`http://127.0.0.1:${CANVAS_ORIGIN_PORT}`, `http://localhost:${CANVAS_ORIGIN_PORT}`]);
 
 const STATIC_FILES: Record<string, [string, string]> = {
 	"/": ["index.html", "text/html; charset=utf-8"],
@@ -177,10 +177,15 @@ function buildOptions(session: SessionHost["session"]) {
 	};
 }
 
+const IMAGE_TOOLS = new Set(["canvas_image", "canvas_screenshot"]);
+
 function messageSummary(m: any): unknown {
 	// Pass transcript messages through mostly as-is; they are already the documented
 	// AgentMessage shapes from docs/message-types.md. The browser escapes all text itself.
+	// Tool details are left out (they can be large), except the image list of the image tools.
+	const images = IMAGE_TOOLS.has(m.toolName) && Array.isArray(m.details?.images) ? m.details.images : undefined;
 	return {
+		details: images ? { images } : undefined,
 		role: m.role,
 		content: m.content,
 		timestamp: m.timestamp,
@@ -483,6 +488,7 @@ export async function startHostServer(options: StartHostServerOptions): Promise<
 			pathname === "/api/abort" ||
 			pathname === "/api/ui-response" ||
 			pathname === "/api/context" ||
+			pathname === "/api/jump" ||
 			pathname === "/api/options" ||
 			pathname === "/api/open" ||
 			pathname === "/api/queue/clear" ||
@@ -519,6 +525,22 @@ export async function startHostServer(options: StartHostServerOptions): Promise<
 			if (!text) return fail(res, 400, "empty context");
 			const nonce = typeof parsed.nonce === "string" ? parsed.nonce.slice(0, 100) : undefined;
 			broadcast("context_set", { text, nonce });
+			return sendJson(res, 200, { ok: true });
+		}
+		if (pathname === "/api/jump") {
+			// "Jump to conversation" on a canvas to-do; reaches drawer and pop-out like context_set.
+			if (method !== "POST") return fail(res, 405);
+			const body = await readBody(req, res);
+			if (body === null) return;
+			let parsed: { anchor?: string };
+			try {
+				parsed = JSON.parse(body);
+			} catch {
+				return fail(res, 400);
+			}
+			const anchor = parsed.anchor;
+			if (typeof anchor !== "string" || !/^(user|custom|assistant):\d{1,16}$/.test(anchor)) return fail(res, 400, "bad anchor");
+			broadcast("jump_to", { anchor });
 			return sendJson(res, 200, { ok: true });
 		}
 		if (pathname === "/api/options") {
@@ -562,9 +584,16 @@ export async function startHostServer(options: StartHostServerOptions): Promise<
 			try {
 				const runner = (session as any)._extensionRunner;
 				const commands = runner?.getRegisteredCommands?.() ?? [];
+				// Prompt templates and skills, as pi's own getCommands lists them: session.prompt expands
+				// "/<template>" and "/skill:<name>" (skills only while enableSkillCommands is on).
+				const s = session as any;
+				const templates = s.promptTemplates ?? [];
+				const skills = s.settingsManager?.getEnableSkillCommands?.() === false ? [] : (s.resourceLoader?.getSkills?.().skills ?? []);
 				return sendJson(res, 200, [
 					...HOST_COMMANDS,
-					...commands.map((c: any) => ({ name: c.name, description: c.description })),
+					...commands.map((c: any) => ({ name: c.invocationName ?? c.name, description: c.description })),
+					...templates.map((t: any) => ({ name: t.name, description: t.description })),
+					...skills.map((k: any) => ({ name: `skill:${k.name}`, description: k.description })),
 				]);
 			} catch {
 				return sendJson(res, 200, []);
@@ -700,6 +729,26 @@ export async function startHostServer(options: StartHostServerOptions): Promise<
 		// Chrome --app window: a plain link there would open in Chrome, and this host has no
 		// browser-window chrome of its own to show a local path in either. Both cases route through
 		// here, same as canvas's own /api/open.
+		// A clicked local path, for a browser that isn't on this machine: ?check=1 says what it is
+		// (the page only starts a download for a file); without it the file is sent as an attachment.
+		if (pathname === "/api/file") {
+			if (method !== "GET") return fail(res, 405);
+			const target = resolveDownload(url.searchParams.get("path"));
+			if (!target.ok) return fail(res, target.status, target.error);
+			if (url.searchParams.get("check") === "1") return sendJson(res, 200, { ok: true, name: target.name, size: target.size ?? null, isDirectory: target.isDirectory });
+			if (target.isDirectory) return fail(res, 400, "folder, not a file");
+			const ascii = (target.name ?? "download").replace(/[^ -~]|["\\]/g, "_");
+			res.writeHead(200, {
+				"Content-Type": "application/octet-stream",
+				"Content-Length": String(target.size),
+				"Content-Disposition": `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(target.name ?? "download")}`,
+				"X-Content-Type-Options": "nosniff",
+				"Cache-Control": "no-store",
+			});
+			const stream = fs.createReadStream(target.path as string);
+			stream.on("error", () => res.destroy());
+			return void stream.pipe(res);
+		}
 		if (pathname === "/api/open") {
 			if (method !== "POST") return fail(res, 405);
 			const ctype = (req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();

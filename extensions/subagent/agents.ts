@@ -93,10 +93,12 @@ const CLAUDE_TOOL_MAP: Record<string, string | null> = {
  * through subagent-config.json so this does not rot every time the roster moves.
  */
 const DEFAULT_MODEL_MAP: Record<string, string> = {
-	haiku: "claude-bridge/claude-haiku-4-5",
-	sonnet: "claude-bridge/claude-sonnet-5",
-	opus: "claude-bridge/claude-opus-5",
-	fable: "claude-bridge/claude-fable-5-1",
+	haiku: "claude-bridge/claude-haiku-5-5",
+	sonnet: "claude-bridge/claude-sonnet-5-5",
+	opus: "claude-bridge/claude-opus-5-5",
+	fable: "claude-bridge/claude-fable-5-2",
+	mythos: "claude-bridge/claude-mythos-5-1",
+	"claude-mythos-5-1": "claude-bridge/claude-mythos-5-1",
 	// `inherit` is Claude's "use the parent's model"; pi expresses that by
 	// omitting --model, which the caller does when model is undefined.
 	inherit: "",

@@ -77,7 +77,7 @@ try:
     time.sleep(4)
     print("usage meters:", js("[...document.querySelectorAll('#usage-meters .usage-meter')].map(e => e.textContent.trim())"))
     shot("p1-header-usage.png")
-    print("host meta:", js("document.querySelector('meta[name=pi-canvas-host-port]').content"))
+    print("host meta:", js("document.querySelector('meta[name=pi-canvas-host-base]').content"))
     js("document.getElementById('chat-toggle-btn').click()")
     wait_for("!!document.querySelector('#chat-mount textarea')", 20, "drawer mounted")
     print("drawer model:", js("(document.querySelector('#chat-mount .chat-options-summary')||{}).textContent"))
